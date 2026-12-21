@@ -16,6 +16,11 @@ import QGroundControl.Toolbar
 /// All properties defined here are visible to all QML pages.
 ApplicationWindow {
     id:         mainWindow
+    title:      "G-Control (QGC 5.1.5)"
+
+    function showSystemSettings() {
+        showTool(qsTr("System Settings"), "qrc:/qml/QGroundControl/Controls/SystemSettings.qml", "/res/QGCLogoWhite.svg")
+    }
     visible:    true
     // The special casing for android prevents white bars from showing up on the edges of the screen with newer android versions
     flags:      Qt.Window | (ScreenTools.isAndroid ? Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint : 0)

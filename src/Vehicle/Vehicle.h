@@ -150,6 +150,7 @@ public:
     Q_PROPERTY(bool                 armed                       READ armed                      WRITE setArmedShowError             NOTIFY armedChanged)
     Q_PROPERTY(bool                 autoDisarm                  READ autoDisarm                                                     NOTIFY autoDisarmChanged)
     Q_PROPERTY(bool                 flightModeSetAvailable      READ flightModeSetAvailable                                         CONSTANT)
+    Q_PROPERTY(QVariantMap selectableModeNames READ selectableModeNames NOTIFY flightModesChanged)
     Q_PROPERTY(QStringList          flightModes                 READ flightModes                                                    NOTIFY flightModesChanged)
     Q_PROPERTY(QString              flightMode                  READ flightMode                 WRITE setFlightMode                 NOTIFY flightModeChanged)
     Q_PROPERTY(TrajectoryPoints*    trajectoryPoints            MEMBER _trajectoryPoints                                            CONSTANT)
@@ -456,6 +457,7 @@ public:
 
     bool flightModeSetAvailable             ();
     QStringList flightModes                 ();
+    QVariantMap selectableModeNames() const;
     QString flightMode                      () const;
     void setFlightMode                      (const QString& flightMode);
 

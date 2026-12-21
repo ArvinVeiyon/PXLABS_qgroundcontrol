@@ -12,6 +12,7 @@ qt_add_qml_module(ToolbarModule
         FlightModeIndicator.qml
         FlightModeMenuIndicator.qml
         FlyViewToolBar.qml
+        PXLABSIndicators.qml
         FlyViewToolBarIndicators.qml
         GCSControlIndicator.qml
         GimbalIndicator.qml

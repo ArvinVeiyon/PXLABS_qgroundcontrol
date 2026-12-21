@@ -1,4 +1,6 @@
 #include "StandardModes.h"
+
+#include <utility>
 #include "Vehicle.h"
 #include "QGCLoggingCategory.h"
 #include "QGCMAVLink.h"
@@ -81,6 +83,14 @@ void StandardModes::gotMessage(MAV_RESULT result, VehicleTypes::RequestMessageRe
 
         if (availableModes.mode_index >= availableModes.number_modes) { // We are done
             qCDebug(StandardModesLog) << "Completed, num modes:" << availableModes.number_modes;
+            // Publish complete per-vehicle names before duplicate suffixes are added for Fly View.
+            _selectableModeNames.clear();
+            for (const auto &mode : std::as_const(_modeList)) {
+                const QString modeName = mode.mode_name.trimmed();
+                if (mode.canBeSet && !modeName.isEmpty() && modeName != QStringLiteral("(Mode not available)")) {
+                    _selectableModeNames.insert(QString::number(mode.custom_mode), modeName);
+                }
+            }
             ensureUniqueModeNames();
             _vehicle->firmwarePlugin()->updateAvailableFlightModes(_modeList);
             emit modesUpdated();

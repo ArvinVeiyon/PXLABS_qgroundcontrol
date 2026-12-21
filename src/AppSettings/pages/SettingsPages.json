@@ -120,6 +120,31 @@
             "qml": "QmlTest.qml",
             "icon": "qrc:/InstrumentValueIcons/photo.svg",
             "visible": "ScreenTools.isDebug"
+        },
+        {
+            "name": "Connection",
+            "qml": "ConnectionControl.qml",
+            "icon": "qrc:/InstrumentValueIcons/usb.svg"
+        },
+        {
+            "name": "PXLABS",
+            "qml": "PXLABSSettings.qml",
+            "icon": "qrc:/InstrumentValueIcons/drone.svg"
+        },
+        {
+            "name": "Companion",
+            "qml": "CompanionControl.qml",
+            "icon": "qrc:/InstrumentValueIcons/servers.svg"
+        },
+        {
+            "name": "Relay Control",
+            "qml": "RelayControl.qml",
+            "icon": "qrc:/InstrumentValueIcons/station.svg"
+        },
+        {
+            "name": "WFB Config",
+            "qml": "WFBConfig.qml",
+            "icon": "qrc:/InstrumentValueIcons/cog.svg"
         }
     ]
 }

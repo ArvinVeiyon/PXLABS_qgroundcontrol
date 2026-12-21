@@ -1,4 +1,8 @@
 #include "QGCApplication.h"
+#include "PXLABSApi.h"
+#include "PXLABSCommandRunner.h"
+#include "PXLABSLinkMonitor.h"
+#include <QtQml/qqml.h>
 
 #include <QtCore/QEvent>
 #include <QtCore/QFile>
@@ -93,6 +97,16 @@ QGCApplication::QGCApplication(int& argc, char* argv[], const QGCCommandLinePars
 #endif
     }
     setApplicationName(applicationName);
+    // PXLABS integration — additive singleton
+    (void) qmlRegisterSingletonType<PXLABSCommandRunner>("QGroundControl.PXLABS", 1, 0, "PXLABSRunner", [](QQmlEngine *, QJSEngine *) { return new PXLABSCommandRunner(); });
+    // PXLABS control-plane API facade (Pxlabs) + its returned/typed helper objects
+    (void) qmlRegisterSingletonType<PXLABSApi>("QGroundControl.PXLABS", 1, 0, "Pxlabs", [](QQmlEngine *, QJSEngine *) { return new PXLABSApi(); });
+    qmlRegisterUncreatableType<PXLABSRequest>      ("QGroundControl.PXLABS", 1, 0, "PXLABSRequest",       QStringLiteral("Returned by the Pxlabs API"));
+    qmlRegisterUncreatableType<PXLABSNode>         ("QGroundControl.PXLABS", 1, 0, "PXLABSNode",          QStringLiteral("Accessed via Pxlabs.companion / Pxlabs.relay"));
+    qmlRegisterUncreatableType<PXLABSCompanionNode>("QGroundControl.PXLABS", 1, 0, "PXLABSCompanionNode", QStringLiteral("Accessed via Pxlabs.companion"));
+    qmlRegisterUncreatableType<PXLABSRelayNode>    ("QGroundControl.PXLABS", 1, 0, "PXLABSRelayNode",     QStringLiteral("Accessed via Pxlabs.relay"));
+    // PXLABS live WFB link health (toolbar chip) — direct TCP to the relay 8103 JSON feed
+    (void) qmlRegisterSingletonType<PXLABSLinkMonitor>("QGroundControl.PXLABS", 1, 0, "PxlabsLink", [](QQmlEngine *, QJSEngine *) { return new PXLABSLinkMonitor(); });
     setDesktopFileName(QGC_PACKAGE_NAME);
     setOrganizationName(QGC_ORG_NAME);
     setOrganizationDomain(QGC_ORG_DOMAIN);

@@ -91,6 +91,7 @@ qt_add_qml_module(QGroundControlControlsModule
         AltFrameCombo.qml
         AltFrameDialog.qml
         AppSettings.qml
+        SystemSettings.qml
         APMSubMotorDisplay.qml
         AutotuneUI.qml
         AxisMonitor.qml

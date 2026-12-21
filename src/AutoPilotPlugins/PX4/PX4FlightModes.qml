@@ -18,6 +18,19 @@ SetupPage {
 
             property string sectionIdFilter: ""
 
+            function modeLabels(labels, values, names) {
+                return labels.map(function(label, index) {
+                    const slot = values[index] - 100
+                    if (!Number.isInteger(slot) || slot < 0 || slot > 7) {
+                        return label
+                    }
+                    // PX4 AUTO main mode 4, external submodes 11 through 18.
+                    const customMode = ((11 + slot) << 24) | (4 << 16)
+                    const name = names[String(customMode)]
+                    return name ? qsTr("%1 (External %2)").arg(name).arg(slot + 1) : label
+                })
+            }
+
             property real _margins:         ScreenTools.defaultFontPixelHeight / 2
             property var  _switchNameList:  [ "RC_MAP_ARM_SW", "RC_MAP_GEAR_SW", "RC_MAP_KILL_SW", "RC_MAP_LOITER_SW", "RC_MAP_OFFB_SW", "RC_MAP_RETURN_SW" ]
             property var  _switchTHList:    [ "RC_ARMSWITCH_TH", "RC_GEAR_TH", "RC_KILLSWITCH_TH", "RC_LOITER_TH", "RC_OFFB_TH", "RC_RETURN_TH" ]
@@ -109,6 +122,9 @@ SetupPage {
                                         FactComboBox {
                                             Layout.fillWidth:   true
                                             fact:               controller.getParameterFact(-1, "COM_FLTMODE" + (modelData + 1))
+                                            model:              fact && controller.vehicle
+                                                                ? root.modeLabels(fact.enumStrings, fact.enumValues, controller.vehicle.selectableModeNames)
+                                                                : (fact ? fact.enumStrings : [])
                                             indexModel:         false
                                             sizeToContents:     true
                                         }

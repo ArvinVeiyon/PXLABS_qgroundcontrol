@@ -1459,6 +1459,11 @@ bool Vehicle::flightModeSetAvailable()
     return _firmwarePlugin->isCapable(this, FirmwarePlugin::SetFlightModeCapability);
 }
 
+QVariantMap Vehicle::selectableModeNames() const
+{
+    return _standardModes ? _standardModes->selectableModeNames() : QVariantMap{};
+}
+
 QStringList Vehicle::flightModes()
 {
     QStringList flightModes = _firmwarePlugin->flightModes(this);

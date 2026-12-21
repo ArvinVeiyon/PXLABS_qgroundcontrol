@@ -63,6 +63,12 @@ qt_add_qml_module(AppSettingsModule
         QGroundControl.Controls
         QGroundControl.LogManager
     QML_FILES
+        CompanionControl.qml
+        ConnectionControl.qml
+        PXLABSPagesModel.qml
+        PXLABSSettings.qml
+        RelayControl.qml
+        WFBConfig.qml
         # Generated from SettingsUI.json definitions (output in build tree)
         ${_generated_qml}
 

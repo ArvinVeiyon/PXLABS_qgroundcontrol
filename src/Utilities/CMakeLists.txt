@@ -5,6 +5,14 @@
 
 target_sources(${CMAKE_PROJECT_NAME}
     PRIVATE
+        PXLABSApi.cc
+        PXLABSApi.h
+        PXLABSCommandBus.cc
+        PXLABSCommandBus.h
+        PXLABSCommandRunner.cc
+        PXLABSCommandRunner.h
+        PXLABSLinkMonitor.cc
+        PXLABSLinkMonitor.h
         AppMessages.cc
         AppMessages.h
         DataRateTracker.cc

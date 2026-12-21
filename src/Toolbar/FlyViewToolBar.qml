@@ -127,7 +127,7 @@ Item {
 
             Item {
                 id:     rightPanel
-                width:  flyViewIndicators.width
+                width:  pxIndicators.width + flyViewIndicators.width
                 height: parent.height
 
                 Rectangle {
@@ -135,7 +135,13 @@ Item {
                     color:          qgcPal.windowTransparent
                 }
 
+                PXLABSIndicators {
+                    id: pxIndicators
+                    height: parent.height
+                }
+
                 FlyViewToolBarIndicators {
+                    anchors.left: pxIndicators.right
                     id:     flyViewIndicators
                     height: parent.height
                 }

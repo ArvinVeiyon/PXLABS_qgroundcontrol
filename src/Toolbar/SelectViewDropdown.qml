@@ -75,6 +75,19 @@ ToolIndicatorPage {
             }
 
             SubMenuButton {
+                implicitHeight: root._toolButtonHeight
+                Layout.fillWidth: true
+                text: qsTr("System Settings")
+                imageResource: "/res/QGCLogoWhite.svg"
+                onClicked: {
+                    if (mainWindow.allowViewSwitch()) {
+                        mainWindow.closeIndicatorDrawer()
+                        mainWindow.showSystemSettings()
+                    }
+                }
+            }
+
+            SubMenuButton {
                 id: settingsButton
                 objectName: "toolbar_viewSettings"
                 implicitHeight: root._toolButtonHeight

@@ -8,6 +8,7 @@
 #include <QtCore/QObject>
 #include <QtCore/QString>
 #include <QtCore/QMap>
+#include <QtCore/QVariantMap>
 class Vehicle;
 
 class StandardModes : public QObject
@@ -25,6 +26,7 @@ public:
     StandardModes(QObject* parent, Vehicle* vehicle);
 
     void request();
+    const QVariantMap &selectableModeNames() const { return _selectableModeNames; }
 
     void availableModesMonitorReceived(uint8_t seq);
 
@@ -47,4 +49,5 @@ private:
     int _lastSeq{-1};
 
     FlightModeList _modeList;
+    QVariantMap _selectableModeNames;
 };
