@@ -78,7 +78,7 @@ Section "Install" SecMain
         !error "Missing WFB link monitor"
     !endif
     SetOutPath "$INSTDIR\bin"
-    File /r /x msvcp140d.dll /x vcruntime140d.dll /x vcruntime140_1d.dll /x concrt140d.dll /x ucrtbased.dll /x G-Control-before-review.exe /x ${EXENAME}.pdb /x ${EXENAME}.lib /x ${EXENAME}.exp "${DESTDIR}\bin\*.*"
+    File /r /x msvcp140d.dll /x msvcp140_1d.dll /x msvcp140_2d.dll /x vcruntime140d.dll /x vcruntime140_1d.dll /x concrt140d.dll /x ucrtbased.dll /x G-Control-before-review.exe /x ${EXENAME}.pdb /x ${EXENAME}.lib /x ${EXENAME}.exp "${DESTDIR}\bin\*.*"
     SetOutPath "$INSTDIR\qml"
     File /r "${DESTDIR}\qml\*.*"
     SetOutPath "$INSTDIR\plugins"
