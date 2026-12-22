@@ -145,14 +145,14 @@ void PXLABSLinkMonitor::launchMonitorApp()
     if (QFile::exists(bundled)) {
         _monitorProc->setWorkingDirectory(QFileInfo(bundled).absolutePath());
         _monitorProc->setProgram(bundled);
-        _monitorProc->setArguments({});
+        _monitorProc->setArguments({_resolveHost(), QString::number(_port)});
         _monitorProc->start();
         return;
     }
 
     _monitorProc->setWorkingDirectory(dir);
     _monitorProc->setProgram(QStringLiteral("pythonw"));
-    _monitorProc->setArguments({ QStringLiteral("-m"), QStringLiteral("wfb_link_monitor.main") });
+    _monitorProc->setArguments({ QStringLiteral("-m"), QStringLiteral("wfb_link_monitor.main"), _resolveHost(), QString::number(_port) });
     _monitorProc->start();
     if (!_monitorProc->waitForStarted(3000)) {
         _monitorProc->setProgram(QStringLiteral("cmd.exe"));
