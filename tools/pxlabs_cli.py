@@ -3,8 +3,7 @@
 pxlabs_cli.py  —  v2.2
 CLI bridge for QGC PXLABS pages and pxlabs_cli integration.
 
-Security fix: sudo password is fed via `printf` instead of `echo`
-so it does not appear in `ps aux` on the remote host.
+Sudo credentials are sent through SSH standard input.
 
 New subcommands vs v2.1 (multi-camera, vision_config_manager v2.0.0):
   companion camera-list [--all]     — camera inventory as JSON (stable id, alias,
@@ -48,6 +47,10 @@ if getattr(sys, "frozen", False):
 else:
     ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT / "config" / "ssh_config.json"
+LEGACY_PATH = CONFIG_PATH
+if sys.platform == "win32":
+    CONFIG_PATH = Path(os.environ["APPDATA"]) / "PXLABS/G-Control4/ssh_config.json"
+    LEGACY_PATH = Path(os.environ.get("ProgramW6432") or os.environ["ProgramFiles"]) / "G-Control/config/ssh_config.json"
 
 # Full path confirmed in companion repo
 WFB_RLYCTL = "/usr/local/sbin/wfb-rlyctl"
@@ -71,8 +74,9 @@ def _default_config():
 
 def load_config():
     cfg = _default_config()
-    if CONFIG_PATH.exists():
-        with CONFIG_PATH.open("r", encoding="utf-8") as f:
+    path = CONFIG_PATH if CONFIG_PATH.exists() else LEGACY_PATH
+    if path.exists():
+        with path.open("r", encoding="utf-8") as f:
             data = json.load(f)
         cfg.update(data)
     return cfg
@@ -112,25 +116,39 @@ def pick_companion_host(cfg):
 # ---------------------------------------------------------------------------
 # SSH helpers
 # ---------------------------------------------------------------------------
-def _sudo_wrap(command: str, password: str) -> str:
-    """Feed sudo password via printf (not echo) to avoid ps exposure."""
-    if command.startswith("sudo "):
-        pw = password.replace("'", "'\"'\"'")
-        return f"printf '%s\\n' '{pw}' | sudo -S {command[5:]}"
-    return command
+def _trusted_client():
+    client = paramiko.SSHClient()
+    client.load_system_host_keys()
+    client.set_missing_host_key_policy(paramiko.RejectPolicy())
+    return client
 
 
 def ssh_exec(host, port, username, password, command):
-    ssh = paramiko.SSHClient()
-    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    ssh = _trusted_client()
     try:
         ssh.connect(host, int(port), username, password, timeout=10)
-        cmd = _sudo_wrap(command, password)
-        stdin, stdout, stderr = ssh.exec_command(cmd)
-        exit_status = stdout.channel.recv_exit_status()
-        out = stdout.read().decode(errors="ignore")
-        err = stderr.read().decode(errors="ignore")
-        return exit_status == 0, out, err, exit_status
+        sudo = command.startswith("sudo ")
+        cmd = "sudo -Sk -p '' " + command[5:] if sudo else command
+        stdin, stdout, _ = ssh.exec_command(cmd, timeout=15)
+        if sudo:
+            stdin.write(password + "\n")
+            stdin.flush()
+        channel = stdout.channel
+        channel.shutdown_write()
+        deadline = time.monotonic() + 60
+        out, err = bytearray(), bytearray()
+        while True:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Remote command timed out")
+            if channel.recv_ready():
+                out.extend(channel.recv(32768))
+            if channel.recv_stderr_ready():
+                err.extend(channel.recv_stderr(32768))
+            if channel.exit_status_ready() and not channel.recv_ready() and not channel.recv_stderr_ready():
+                break
+            time.sleep(0.01)
+        status = channel.recv_exit_status()
+        return status == 0, out.decode(errors="ignore"), err.decode(errors="ignore"), status
     except Exception as e:
         return False, "", f"SSH error: {e}", 1
     finally:
@@ -141,8 +159,7 @@ def ssh_exec(host, port, username, password, command):
 
 
 def sftp_get(host, port, username, password, remote_path, local_path):
-    ssh = paramiko.SSHClient()
-    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    ssh = _trusted_client()
     try:
         ssh.connect(host, int(port), username, password, timeout=10)
         sftp = ssh.open_sftp()
@@ -160,8 +177,7 @@ def sftp_get(host, port, username, password, remote_path, local_path):
 
 
 def sftp_put_text(host, port, username, password, text, remote_path):
-    ssh = paramiko.SSHClient()
-    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    ssh = _trusted_client()
     try:
         ssh.connect(host, int(port), username, password, timeout=10)
         sftp = ssh.open_sftp()
@@ -254,7 +270,7 @@ def _wfb_control_ports(host, port, user, pw):
     units = "-u 'wifibroadcast@*' -u 'wifibroadcast-cluster@*'"
     tail = f"--no-pager {units} 2>/dev/null | grep -a 'use wfb_tx' | tail -60"
     ports = {}
-    # Plain "sudo " prefix on purpose: _sudo_wrap turns it into "sudo -S" and
+    # Plain "sudo " prefix on purpose: ssh_exec turns it into "sudo -S" and
     # pipes the password in. A "-n" here would make sudo refuse to read it.
     for journal in (f"sudo journalctl {tail}", f"journalctl {tail}"):
         ok, out, _err, _st = ssh_exec(host, port, user, pw, journal)
@@ -1012,15 +1028,11 @@ def companion_actions(args, cfg):
     # SSH terminal and wifi-temp don't require stored password (use SSH key / attempt)
     if action == "ssh-terminal":
         print(f"Opening SSH terminal: ssh -p {port} {username}@{ip}", flush=True)
-        if sys.platform.startswith("win"):
-            # StrictHostKeyChecking=no: port 2222 presents the companion host key
-            # which differs from relay:22 and may not be in Windows known_hosts
-            subprocess.Popen(["cmd.exe", "/c",
-                              f'start cmd /k ssh -o StrictHostKeyChecking=no -p {port} {username}@{ip}'],
-                             shell=False)
+        terminal = ["ssh", "-o", "StrictHostKeyChecking=yes", "-p", str(int(port)), "-l", username, "--", ip]
+        if sys.platform == "win32":
+            subprocess.Popen(terminal, creationflags=subprocess.CREATE_NEW_CONSOLE)
         else:
-            subprocess.Popen(["/bin/sh", "-lc",
-                              f"gnome-terminal -- ssh -o StrictHostKeyChecking=no -p {port} {username}@{ip}"])
+            subprocess.Popen(["gnome-terminal", "--", *terminal])
         return 0
 
     password = get_password(username, "PXLABS_COMPANION_PASSWORD") or ""
@@ -1056,8 +1068,7 @@ def companion_actions(args, cfg):
     if action == "wifi-temp":
         clamp_min, clamp_max = -40.0, 130.0
         try:
-            ssh = paramiko.SSHClient()
-            ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            ssh = _trusted_client()
             ssh.connect(ip, int(port), username, password, timeout=10)
 
             def _read(cmd):
@@ -1227,11 +1238,11 @@ def relay_actions(args, cfg):
     # SSH terminal needs no stored password — open an interactive window
     if action == "ssh-terminal":
         print(f"Opening SSH terminal: ssh -p {port} {username}@{ip}", flush=True)
-        if sys.platform.startswith("win"):
-            subprocess.Popen(["cmd.exe", "/c", f'start cmd /k ssh -p {port} {username}@{ip}'],
-                             shell=False)
+        terminal = ["ssh", "-o", "StrictHostKeyChecking=yes", "-p", str(int(port)), "-l", username, "--", ip]
+        if sys.platform == "win32":
+            subprocess.Popen(terminal, creationflags=subprocess.CREATE_NEW_CONSOLE)
         else:
-            subprocess.Popen(["/bin/sh", "-lc", f"gnome-terminal -- ssh -p {port} {username}@{ip}"])
+            subprocess.Popen(["gnome-terminal", "--", *terminal])
         return 0
 
     password = get_password(username, "PXLABS_RELAY_PASSWORD")
@@ -1546,13 +1557,17 @@ def main():
     p_cfg.add_argument("--secondary-ip")
     p_cfg.add_argument("--secondary-port")
     p_cfg.add_argument("--username")
-    p_cfg.add_argument("--companion-password")
+    p_cfg.add_argument("--credentials-stdin", action="store_true")
     p_cfg.add_argument("--relay-ip")
     p_cfg.add_argument("--relay-ssh-port")
     p_cfg.add_argument("--relay-username")
-    p_cfg.add_argument("--relay-password")
+
 
     args = parser.parse_args()
+    if getattr(args, "credentials_stdin", False):
+        credentials = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+        args.companion_password = credentials.get("companion-password")
+        args.relay_password = credentials.get("relay-password")
     cfg  = load_config()
 
     if args.cmd == "companion":

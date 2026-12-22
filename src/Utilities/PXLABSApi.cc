@@ -3,6 +3,8 @@
 #include "PXLABSApi.h"
 
 #include <QSet>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 // ---------------------------------------------------------------------------
 
@@ -33,6 +35,7 @@ PXLABSRequest* PXLABSApi::configSet(const QVariantMap& opts)
     };
 
     QStringList args { QStringLiteral("config"), QStringLiteral("set") };
+    QJsonObject secrets;
     for (auto it = opts.constBegin(); it != opts.constEnd(); ++it) {
         if (!kAllowed.contains(it.key())) {
             continue;
@@ -41,9 +44,17 @@ PXLABSRequest* PXLABSApi::configSet(const QVariantMap& opts)
         if (value.isEmpty()) {
             continue;
         }
+        if (it.key().endsWith(QStringLiteral("-password"))) {
+            secrets.insert(it.key(), value);
+            continue;
+        }
         args << (QStringLiteral("--") + it.key()) << value;
     }
-    return _bus->enqueue(args);
+    if (secrets.isEmpty()) {
+        return _bus->enqueue(args);
+    }
+    args << QStringLiteral("--credentials-stdin");
+    return _bus->enqueue(args, PXLABSRequest::Interactive, QJsonDocument(secrets).toJson(QJsonDocument::Compact));
 }
 
 // ---------------------------------------------------------------------------

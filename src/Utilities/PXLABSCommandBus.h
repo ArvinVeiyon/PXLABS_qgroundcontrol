@@ -69,6 +69,7 @@ private:
     void _setComplete(bool c) { if (_complete != c) { _complete = c; emit completeChanged(); } }
 
     const int         _id;
+    QByteArray _input;
     const QStringList  _args;
     const Priority     _priority;
     QString            _output;
@@ -93,7 +94,8 @@ public:
     // Enqueue a command. Never rejects. Returns a request owned by C++ (QML must
     // not delete it); the bus deletes it a short time after it completes.
     PXLABSRequest* enqueue(const QStringList& args,
-                           PXLABSRequest::Priority priority = PXLABSRequest::Interactive);
+                           PXLABSRequest::Priority priority = PXLABSRequest::Interactive,
+                           const QByteArray& input = {});
 
     bool busy() const { return _current != nullptr; }
 

@@ -7,6 +7,37 @@
 #include <QQmlEngine>
 #include <QSettings>
 #include <QTimer>
+#include "MultiVehicleManager.h"
+#include "QmlObjectListModel.h"
+#include "Vehicle.h"
+#include "VehicleLinkManager.h"
+
+static bool blockedByVehicleState(const QStringList& args)
+{
+    const auto group = args.value(0);
+    const auto action = args.value(1);
+    if (group == "status" || group == "config" ||
+        (group == "services" && action == "refresh") ||
+        (group == "wfb-config" && QStringList{"get", "params", "radio-get", "nic-info", "check-secondary"}.contains(action)) ||
+        (group == "companion" && QStringList{"camera-list", "wifi-temp", "camera-query"}.contains(action)) ||
+        (group == "relay" && action == "wfb" &&
+         QStringList{"refresh", "status", "logs", "view-config", "list-nics"}.contains(args.value(2)))) {
+        return false;
+    }
+    const auto manager = MultiVehicleManager::instance();
+    auto* vehicles = manager ? manager->vehicles() : nullptr;
+    if (!vehicles || vehicles->count() == 0) {
+        return true;
+    }
+    for (int i = 0; i < vehicles->count(); ++i) {
+        auto* vehicle = qobject_cast<Vehicle*>(vehicles->get(i));
+        if (!vehicle || vehicle->armed() || !vehicle->vehicleLinkManager() ||
+            vehicle->vehicleLinkManager()->communicationLost()) {
+            return true;
+        }
+    }
+    return false;
+}
 
 // Same QSettings keys as PXLABSCommandRunner so both read one configuration.
 static constexpr char kCliPathKey[]    = "PXLABS/cliPath";
@@ -31,6 +62,8 @@ PXLABSCommandBus::PXLABSCommandBus(QObject* parent)
 
 PXLABSCommandBus::~PXLABSCommandBus()
 {
+    // Do not dequeue another command during shutdown.
+    QObject::disconnect(_process, nullptr, this, nullptr);
     if (_process->state() != QProcess::NotRunning) {
         _process->kill();
         _process->waitForFinished(2000);
@@ -70,7 +103,7 @@ void PXLABSCommandBus::setPythonPath(const QString& path)
 // ---------------------------------------------------------------------------
 // Enqueue
 
-PXLABSRequest* PXLABSCommandBus::enqueue(const QStringList& args, PXLABSRequest::Priority priority)
+PXLABSRequest* PXLABSCommandBus::enqueue(const QStringList& args, PXLABSRequest::Priority priority, const QByteArray& input)
 {
     // Coalesce duplicate Background polls: if the same poll is already pending
     // (or currently running), reuse it instead of stacking redundant work.
@@ -80,7 +113,7 @@ PXLABSRequest* PXLABSCommandBus::enqueue(const QStringList& args, PXLABSRequest:
                 return r;
             }
         }
-        if (_current && _current->priority() == PXLABSRequest::Background && _current->args() == args) {
+        if (_current && !_suppressCurrentFailure && _current->priority() == PXLABSRequest::Background && _current->args() == args) {
             return _current;
         }
     }
@@ -90,14 +123,23 @@ PXLABSRequest* PXLABSCommandBus::enqueue(const QStringList& args, PXLABSRequest:
     // garbage-collecting or taking ownership of a returned QObject*.
     QQmlEngine::setObjectOwnership(req, QQmlEngine::CppOwnership);
 
-    if (!_current) {
+    req->_input = input;
+    if (blockedByVehicleState(args)) {
+        QTimer::singleShot(0, req, [req]() {
+            req->_setComplete(true);
+            emit req->failed(QStringLiteral("Requires a connected, disarmed vehicle."));
+            req->deleteLater();
+        });
+        return req;
+    }
+    if (!_current && _queue.isEmpty()) {
         _startRequest(req);
         return req;
     }
 
     // An Interactive request preempts a running Background poll — kill it now,
     // put ours at the front, and it starts as soon as the kill is reaped.
-    if (priority == PXLABSRequest::Interactive &&
+    if (_current && !_suppressCurrentFailure && priority == PXLABSRequest::Interactive &&
         _current->priority() == PXLABSRequest::Background) {
         _queue.prepend(req);
         _suppressCurrentFailure = true;
@@ -143,7 +185,27 @@ void PXLABSCommandBus::_startRequest(PXLABSRequest* req)
         _process->setProgram(pythonPath());
         _process->setArguments(argList);
     }
+    if (blockedByVehicleState(req->args())) {
+        QTimer::singleShot(0, req, [this]() {
+            _finishCurrent(false, QStringLiteral("Vehicle armed or disconnected before dispatch."));
+            _maybeStartNext();
+        });
+        return;
+    }
     _process->start();
+    if (!req->_input.isEmpty()) {
+        _process->write(req->_input);
+        req->_input.fill(0);
+        _process->closeWriteChannel();
+    }
+    const int timeoutIndex = req->args().indexOf(QStringLiteral("--timeout"));
+    const int seconds = timeoutIndex < 0 ? 90 : qBound(60, req->args().value(timeoutIndex + 1).toInt(), 600) + 30;
+    QTimer::singleShot(seconds * 1000, req, [this, req]() {
+        if (_current == req) {
+            req->_appendOutput(QStringLiteral("Command timed out. Verify remote state before retrying."));
+            _process->kill();
+        }
+    });
     emit busyChanged();
 }
 
@@ -210,8 +272,12 @@ void PXLABSCommandBus::_onError(QProcess::ProcessError error)
 {
     // QProcess::finished may not fire on FailedToStart, so terminate here too.
     if (error == QProcess::FailedToStart) {
-        _finishCurrent(false, QStringLiteral("Failed to start — check CLI path in PXLABS Settings."));
-        _maybeStartNext();
+        // QProcess is still unwinding startup. Reusing it inside this signal
+        // can invalidate the next process's output and exit notifications.
+        QTimer::singleShot(0, this, [this]() {
+            _finishCurrent(false, QStringLiteral("Failed to start — check CLI path in PXLABS Settings."));
+            _maybeStartNext();
+        });
     }
     // Other errors (Crashed/Timedout) arrive alongside finished(); handled there.
 }
