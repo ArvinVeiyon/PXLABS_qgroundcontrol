@@ -55,8 +55,12 @@ Permission permission(const QStringList& args)
     if (!unknown) {
         return Permission::Allow;
     }
+    // Restore Default is the documented repair for a mismatched radio pair, which is
+    // exactly when the vehicle link (and so vehicle state) is lost. It stays behind
+    // the per-request operator confirmation; a reported armed vehicle still denies it.
     const bool recovery = (group == "services" && (action == "start" || action == "restart")) ||
-                          ((group == "companion" || group == "relay") && action == "reboot");
+                          ((group == "companion" || group == "relay") && action == "reboot") ||
+                          (group == "wfb-config" && action == "restore-default");
     return recovery ? Permission::ConfirmRecovery : Permission::Deny;
 }
 } // namespace
