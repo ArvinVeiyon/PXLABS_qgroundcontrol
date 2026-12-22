@@ -14,6 +14,8 @@ PXLABSApi::PXLABSApi(QObject* parent)
     , _companion(new PXLABSCompanionNode(_bus, this))
     , _relay(new PXLABSRelayNode(_bus, this))
 {
+    connect(_bus, &PXLABSCommandBus::recoveryRequested, this, &PXLABSApi::recoveryRequested);
+    connect(_bus, &PXLABSCommandBus::outcomeWarning, this, &PXLABSApi::outcomeWarning);
     // Re-expose the bus state changes as the facade's own notifications.
     connect(_bus, &PXLABSCommandBus::busyChanged,       this, &PXLABSApi::busyChanged);
     connect(_bus, &PXLABSCommandBus::cliPathChanged,    this, &PXLABSApi::cliPathChanged);

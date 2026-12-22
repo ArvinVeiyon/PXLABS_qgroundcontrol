@@ -276,6 +276,7 @@ class PXLABSApi : public QObject
 
     Q_PROPERTY(PXLABSCompanionNode* companion  READ companion  CONSTANT)
     Q_PROPERTY(PXLABSRelayNode*     relay       READ relay      CONSTANT)
+    Q_PROPERTY(bool radioActive READ radioActive NOTIFY busyChanged)
     Q_PROPERTY(bool                 busy        READ busy       NOTIFY busyChanged)
     Q_PROPERTY(QString              cliPath     READ cliPath    NOTIFY cliPathChanged)
     Q_PROPERTY(QString              pythonPath  READ pythonPath NOTIFY pythonPathChanged)
@@ -285,6 +286,8 @@ public:
 
     PXLABSCompanionNode* companion() const { return _companion; }
     PXLABSRelayNode*     relay()     const { return _relay; }
+    bool radioActive() const { return _bus->radioActive(); }
+    Q_INVOKABLE void confirmRecovery(int id, bool allowed) { _bus->confirmRecovery(id, allowed); }
     bool                 busy()      const { return _bus->busy(); }
     QString              cliPath()   const { return _bus->cliPath(); }
     QString              pythonPath() const { return _bus->pythonPath(); }
@@ -304,9 +307,8 @@ public:
     {
         return _bus->enqueue({QStringLiteral("wfb-config"), QStringLiteral("check-secondary")});
     }
-    // Apply the same params to BOTH ends (companion first, then relay) with a
-    // matched-ends guarantee: neither side is confirmed until both applied, so
-    // any failure rolls both back. wifi_txpower is per-side and rejected here.
+    // Paired configuration, companion first. Lost confirmation can leave
+    // either end uncertain. Verify both sides before another change.
     Q_INVOKABLE PXLABSRequest* wfbCfgSetBoth(const QString& params, bool dangerAck = false,
                                              int timeoutS = 60)
     {
@@ -329,6 +331,8 @@ public:
     Q_INVOKABLE void abort() {}   // no-op: the queue makes manual aborts unnecessary
 
 signals:
+    void recoveryRequested(int id, const QString& action);
+    void outcomeWarning(const QString& reason);
     void busyChanged();
     void cliPathChanged();
     void pythonPathChanged();

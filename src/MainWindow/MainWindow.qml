@@ -11,6 +11,7 @@ import QGroundControl.FlyView
 import QGroundControl.FlightMap
 import QGroundControl.PlanView
 import QGroundControl.Toolbar
+import QGroundControl.PXLABS
 
 /// @brief Native QML top level window
 /// All properties defined here are visible to all QML pages.
@@ -247,7 +248,71 @@ ApplicationWindow {
     readonly property int _skipActiveConnectionsCheckMask: 0x04
     property int _closeChecksToSkip: 0
     property bool _reentrantCloseGuard: false
+    property string controlWarning: ""
+    Connections {
+        target: Pxlabs
+        function onOutcomeWarning(reason) {
+            mainWindow.controlWarning = qsTr("OUTCOME UNKNOWN — ") + reason
+        }
+        function onRecoveryRequested(id, action) {
+            recoveryDialog.requestId = id
+            recoveryDialog.text = qsTr("Vehicle state unknown. Confirm the vehicle is disarmed and safe before running %1.").arg(action)
+            recoveryDialog.open()
+            recoveryExpiry.restart()
+        }
+    }
+    Timer {
+        id: recoveryExpiry
+        interval: 29500
+        onTriggered: recoveryDialog.reject()
+    }
+    MessageDialog {
+        id: recoveryDialog
+        property int requestId: 0
+        title: qsTr("Confirm link recovery")
+        buttons: MessageDialog.Yes | MessageDialog.No
+        function respond(allowed) {
+            recoveryExpiry.stop()
+            const id = requestId
+            requestId = 0
+            if (id) Pxlabs.confirmRecovery(id, allowed)
+        }
+        onButtonClicked: function(button, role) {
+            respond(button === MessageDialog.Yes)
+        }
+        onRejected: respond(false)
+    }
+    Rectangle {
+        parent: mainWindow.contentItem
+        z: 10000
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        width: Math.min(parent.width, 760)
+        height: warningRow.implicitHeight + 20
+        visible: mainWindow.controlWarning.length > 0
+        color: "#981b25"
+        RowLayout {
+            id: warningRow
+            anchors.fill: parent
+            anchors.margins: 10
+            Label {
+                Layout.fillWidth: true
+                color: "white"
+                wrapMode: Text.WordWrap
+                text: mainWindow.controlWarning
+            }
+            Button {
+                text: qsTr("Dismiss")
+                onClicked: mainWindow.controlWarning = ""
+            }
+        }
+    }
     function performCloseChecks() {
+        if (Pxlabs.radioActive) {
+            _reentrantCloseGuard = false
+            controlWarning = qsTr("Radio change in progress. Wait for it to finish before closing G-Control.")
+            return false
+        }
         if (!(_closeChecksToSkip & _skipUnsavedMissionCheckMask) && !checkForUnsavedMission()) {
             return false
         }

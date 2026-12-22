@@ -2,6 +2,7 @@
 
 #include "PXLABSCommandBus.h"
 
+#include <algorithm>
 #include <QCoreApplication>
 #include <QDir>
 #include <QQmlEngine>
@@ -12,31 +13,57 @@
 #include "Vehicle.h"
 #include "VehicleLinkManager.h"
 
-static bool blockedByVehicleState(const QStringList& args)
+namespace {
+enum class Permission { Allow, ConfirmRecovery, Deny };
+
+bool radioWrite(const QStringList& args)
+{
+    return (args.value(0) == "wfb-config" &&
+            QStringList{"set", "set-both", "restore-default", "radio-set", "mode-switch"}.contains(args.value(1))) ||
+           (args.value(0) == "relay" && args.value(1) == "wfb" &&
+            QStringList{"switch", "set-nics"}.contains(args.value(2)));
+}
+
+Permission permission(const QStringList& args)
 {
     const auto group = args.value(0);
     const auto action = args.value(1);
-    if (group == "status" || group == "config" ||
+    if (((group == "relay" || group == "companion") && action == "ssh-terminal") ||
+        group == "status" || group == "config" ||
         (group == "services" && action == "refresh") ||
-        (group == "wfb-config" && QStringList{"get", "params", "radio-get", "nic-info", "check-secondary"}.contains(action)) ||
-        (group == "companion" && QStringList{"camera-list", "wifi-temp", "camera-query"}.contains(action)) ||
+        (group == "wfb-config" && QStringList{"get", "params", "mode-profiles", "radio-get", "nic-info", "check-secondary"}.contains(action)) ||
+        (group == "companion" && QStringList{"camera-list", "wifi-temp", "camera-query",
+            "camera-apply", "camera-set-alias", "camera-params", "front-switch", "bottom-switch",
+            "split-front-bottom", "split-bottom-front", "capture-front", "capture-bottom"}.contains(action)) ||
         (group == "relay" && action == "wfb" &&
          QStringList{"refresh", "status", "logs", "view-config", "list-nics"}.contains(args.value(2)))) {
-        return false;
+        return Permission::Allow;
     }
     const auto manager = MultiVehicleManager::instance();
     auto* vehicles = manager ? manager->vehicles() : nullptr;
-    if (!vehicles || vehicles->count() == 0) {
-        return true;
-    }
-    for (int i = 0; i < vehicles->count(); ++i) {
+    bool unknown = !vehicles || !vehicles->count();
+    for (int i = 0; vehicles && i < vehicles->count(); ++i) {
         auto* vehicle = qobject_cast<Vehicle*>(vehicles->get(i));
-        if (!vehicle || vehicle->armed() || !vehicle->vehicleLinkManager() ||
-            vehicle->vehicleLinkManager()->communicationLost()) {
-            return true;
+        if (vehicle && vehicle->armed()) {
+            return Permission::Deny;
+        }
+        auto* link = vehicle ? vehicle->vehicleLinkManager() : nullptr;
+        if (!link || !link->communicationLostEnabled() || link->communicationLost()) {
+            unknown = true;
         }
     }
-    return false;
+    if (!unknown) {
+        return Permission::Allow;
+    }
+    const bool recovery = (group == "services" && (action == "start" || action == "restart")) ||
+                          ((group == "companion" || group == "relay") && action == "reboot");
+    return recovery ? Permission::ConfirmRecovery : Permission::Deny;
+}
+} // namespace
+
+bool PXLABSCommandBus::radioActive() const
+{
+    return _current && radioWrite(_current->args());
 }
 
 // Same QSettings keys as PXLABSCommandRunner so both read one configuration.
@@ -65,6 +92,11 @@ PXLABSCommandBus::~PXLABSCommandBus()
     // Do not dequeue another command during shutdown.
     QObject::disconnect(_process, nullptr, this, nullptr);
     if (_process->state() != QProcess::NotRunning) {
+        if (radioActive()) {
+            // Normal close is guarded in MainWindow. Never interrupt a paired apply on teardown.
+            _process->waitForFinished(-1);
+            return;
+        }
         _process->kill();
         _process->waitForFinished(2000);
     }
@@ -107,6 +139,9 @@ PXLABSRequest* PXLABSCommandBus::enqueue(const QStringList& args, PXLABSRequest:
 {
     // Coalesce duplicate Background polls: if the same poll is already pending
     // (or currently running), reuse it instead of stacking redundant work.
+    if (radioWrite(args)) {
+        priority = PXLABSRequest::Interactive;
+    }
     if (priority == PXLABSRequest::Background) {
         for (PXLABSRequest* r : _queue) {
             if (r->priority() == PXLABSRequest::Background && r->args() == args) {
@@ -124,10 +159,13 @@ PXLABSRequest* PXLABSCommandBus::enqueue(const QStringList& args, PXLABSRequest:
     QQmlEngine::setObjectOwnership(req, QQmlEngine::CppOwnership);
 
     req->_input = input;
-    if (blockedByVehicleState(args)) {
-        QTimer::singleShot(0, req, [req]() {
+    const bool duplicate = radioWrite(args) && (radioActive() ||
+        std::any_of(_queue.cbegin(), _queue.cend(), [](const PXLABSRequest* item) { return radioWrite(item->args()); }));
+    if (permission(args) == Permission::Deny || duplicate) {
+        QTimer::singleShot(0, req, [req, duplicate]() {
             req->_setComplete(true);
-            emit req->failed(QStringLiteral("Requires a connected, disarmed vehicle."));
+            emit req->failed(duplicate ? QStringLiteral("A radio configuration is already in progress.")
+                                       : QStringLiteral("Requires a connected, disarmed vehicle."));
             req->deleteLater();
         });
         return req;
@@ -171,6 +209,45 @@ void PXLABSCommandBus::_startRequest(PXLABSRequest* req)
     _current = req;
     req->_setActive(true);
 
+    emit busyChanged();
+    _launch(req, false);
+}
+
+void PXLABSCommandBus::confirmRecovery(int id, bool allowed)
+{
+    if (!_current || !_waitingId || id != _waitingId || id != _current->id()) {
+        return;
+    }
+    _waitingId = 0;
+    if (allowed) {
+        _launch(_current, true);
+    } else {
+        _finishCurrent(false, QStringLiteral("Recovery cancelled or confirmation expired."));
+        _maybeStartNext();
+    }
+}
+
+void PXLABSCommandBus::_launch(PXLABSRequest* req, bool recoveryConfirmed)
+{
+    const auto decision = permission(req->args());
+    if (decision == Permission::Deny) {
+        QTimer::singleShot(0, req, [this]() {
+            _finishCurrent(false, QStringLiteral("Vehicle state no longer permits this command."));
+            _maybeStartNext();
+        });
+        return;
+    }
+    if (decision == Permission::ConfirmRecovery && !recoveryConfirmed) {
+        _waitingId = req->id();
+        QTimer::singleShot(0, req, [this, req]() {
+            if (_waitingId == req->id()) {
+                emit recoveryRequested(req->id(), req->args().join(QLatin1Char(' ')));
+            }
+        });
+        QTimer::singleShot(30000, req, [this, req]() { confirmRecovery(req->id(), false); });
+        return;
+    }
+
     // If cliPath is a native executable (.exe), run it directly; otherwise
     // invoke via the python interpreter (dev workflow with the .py script).
     // Arguments go through as a QStringList — no shell, no space-splitting.
@@ -185,13 +262,6 @@ void PXLABSCommandBus::_startRequest(PXLABSRequest* req)
         _process->setProgram(pythonPath());
         _process->setArguments(argList);
     }
-    if (blockedByVehicleState(req->args())) {
-        QTimer::singleShot(0, req, [this]() {
-            _finishCurrent(false, QStringLiteral("Vehicle armed or disconnected before dispatch."));
-            _maybeStartNext();
-        });
-        return;
-    }
     _process->start();
     if (!req->_input.isEmpty()) {
         _process->write(req->_input);
@@ -202,11 +272,29 @@ void PXLABSCommandBus::_startRequest(PXLABSRequest* req)
     const int seconds = timeoutIndex < 0 ? 90 : qBound(60, req->args().value(timeoutIndex + 1).toInt(), 600) + 30;
     QTimer::singleShot(seconds * 1000, req, [this, req]() {
         if (_current == req) {
-            req->_appendOutput(QStringLiteral("Command timed out. Verify remote state before retrying."));
+            if (radioActive()) {
+                _markUnknown(req, QStringLiteral("Radio change still running. Keep G-Control open and verify both ends."));
+                return; // Keep ownership of the queue until the CLI exits.
+            }
+            if (req->args().value(1) == "reboot" || req->args().value(1) == "shutdown" ||
+                req->args().value(0) == "services") {
+                _markUnknown(req, QStringLiteral("Command timed out. Verify remote state before retrying."));
+            } else {
+                req->_appendOutput(QStringLiteral("Command timed out."));
+            }
             _process->kill();
         }
     });
-    emit busyChanged();
+}
+
+void PXLABSCommandBus::_markUnknown(PXLABSRequest* req, const QString& reason)
+{
+    if (!req->_unknown) {
+        req->_unknown = true;
+        emit req->outcomeUnknownChanged();
+        req->_appendOutput(QStringLiteral("\nOUTCOME UNKNOWN — ") + reason);
+        emit outcomeWarning(reason);
+    }
 }
 
 void PXLABSCommandBus::_finishCurrent(bool ok, const QString& errorText)
@@ -264,7 +352,14 @@ void PXLABSCommandBus::_onFinished(int exitCode, QProcess::ExitStatus status)
         err = QStringLiteral("Command failed (exit %1).").arg(exitCode);
     }
 
-    _finishCurrent(ok, err);
+    if (!ok && _current && (radioActive() || _current->args().value(1) == "reboot" ||
+                             _current->args().value(1) == "shutdown")) {
+        _markUnknown(_current, QStringLiteral("Remote state unverified. Check both ends before retrying."));
+    }
+    if (_current && _current->outcomeUnknown()) {
+        err = QStringLiteral("OUTCOME UNKNOWN — verify remote state before retrying.");
+    }
+    _finishCurrent(ok && _current && !_current->outcomeUnknown(), err);
     _maybeStartNext();
 }
 

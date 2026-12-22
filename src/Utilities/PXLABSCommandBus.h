@@ -32,6 +32,7 @@ class PXLABSRequest : public QObject
 {
     Q_OBJECT
 
+    Q_PROPERTY(bool outcomeUnknown READ outcomeUnknown NOTIFY outcomeUnknownChanged)
     Q_PROPERTY(int     id       READ id       CONSTANT)
     Q_PROPERTY(QString output   READ output   NOTIFY outputChanged)
     Q_PROPERTY(bool    active   READ active   NOTIFY activeChanged)   // currently running
@@ -44,6 +45,7 @@ public:
     };
     Q_ENUM(Priority)
 
+    bool outcomeUnknown() const { return _unknown; }
     int         id()       const { return _id; }
     QString     output()   const { return _output; }
     bool        active()   const { return _active; }
@@ -52,6 +54,7 @@ public:
     Priority    priority() const { return _priority; }
 
 signals:
+    void outcomeUnknownChanged();
     void outputChanged();
     void activeChanged();
     void completeChanged();
@@ -69,6 +72,7 @@ private:
     void _setComplete(bool c) { if (_complete != c) { _complete = c; emit completeChanged(); } }
 
     const int         _id;
+    bool _unknown = false;
     QByteArray _input;
     const QStringList  _args;
     const Priority     _priority;
@@ -97,6 +101,8 @@ public:
                            PXLABSRequest::Priority priority = PXLABSRequest::Interactive,
                            const QByteArray& input = {});
 
+    bool radioActive() const;
+    void confirmRecovery(int id, bool allowed);
     bool busy() const { return _current != nullptr; }
 
     // Settings — shared QSettings keys with the legacy PXLABSCommandRunner so
@@ -107,6 +113,8 @@ public:
     void    setPythonPath(const QString& path);
 
 signals:
+    void recoveryRequested(int id, const QString& action);
+    void outcomeWarning(const QString& reason);
     void busyChanged();
     void cliPathChanged();
     void pythonPathChanged();
@@ -120,6 +128,9 @@ private slots:
 private:
     void _insertByPriority(PXLABSRequest* req);
     void _startRequest(PXLABSRequest* req);
+    void _launch(PXLABSRequest* req, bool recoveryConfirmed);
+    void _markUnknown(PXLABSRequest* req, const QString& reason);
+    int _waitingId = 0;
     void _finishCurrent(bool ok, const QString& errorText);
     void _maybeStartNext();
 
