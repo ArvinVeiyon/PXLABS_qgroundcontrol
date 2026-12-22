@@ -82,7 +82,7 @@ Section "Install" SecMain
     SetOutPath "$INSTDIR\qml"
     File /r "${DESTDIR}\qml\*.*"
     SetOutPath "$INSTDIR\plugins"
-    File /r "${DESTDIR}\plugins\*.*"
+    File /r /x qsqlibase.dll /x qsqlmimer.dll /x qsqloci.dll /x qsqlpsql.dll "${DESTDIR}\plugins\*.*"
     SetOutPath "$INSTDIR\translations"
     File /r "${DESTDIR}\translations\*.*"
     ; The Windows GStreamer loader resolves these paths relative to bin.
