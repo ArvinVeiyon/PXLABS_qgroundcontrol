@@ -37,7 +37,9 @@ import QGroundControl.PXLABS
 SettingsPage {
     id: root
 
-    property bool _busy:        false
+    property int _pending: 0
+    readonly property bool _busy: _pending > 0
+    Timer { id: secondaryExpiry; interval: 15000; onTriggered: root._secondaryOk = false }
     property bool _secondaryOk: false
 
     // Config values as loaded from each device — the diff baselines.
@@ -107,12 +109,12 @@ SettingsPage {
                                     "4 (39 Mbit)", "5 (52 Mbit)", "6 (58.5 Mbit)", "7 (65 Mbit)" ]
 
     function _dispatch(req) {
-        _busy = true
+        ++_pending
         outputArea.text = ""
         req.outputChanged.connect(function() { outputArea.text = req.output })
-        req.succeeded.connect(function(exitCode) { _busy = false })
+        req.succeeded.connect(function(exitCode) { --_pending })
         req.failed.connect(function(errorText) {
-            _busy = false
+            --_pending
             // req.output already carries the real captured stdout/stderr — don't
             // let the generic "exit 1" message stomp it (see camera-outage postmortem).
             var body = req.output ? req.output.trim() : ""
@@ -243,8 +245,10 @@ SettingsPage {
 
     function _checkSecondary() {
         var req = _dispatch(Pxlabs.wfbCfgCheckSecondary())
-        req.completeChanged.connect(function() {
-            if (req.complete) _secondaryOk = req.output.indexOf("SECONDARY:reachable") >= 0
+        _secondaryOk = false
+        req.succeeded.connect(function() {
+            _secondaryOk = req.output.indexOf("SECONDARY:reachable") >= 0
+            secondaryExpiry.restart()
         })
     }
 
@@ -787,7 +791,8 @@ SettingsPage {
                     onClicked: {
                         restoreConfirm.visible = false
                         var node = restoreConfirm.which === "relay" ? Pxlabs.relay : Pxlabs.companion
-                        _dispatch(node.wfbCfgRestoreDefault(60))
+                        const side = restoreConfirm.which
+                        root._dispatch(node.wfbCfgRestoreDefault(60)).succeeded.connect(function() { root._loadSide(node, side) })
                     }
                 }
                 QGCButton {

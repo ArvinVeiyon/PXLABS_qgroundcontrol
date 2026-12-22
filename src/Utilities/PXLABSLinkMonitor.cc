@@ -84,11 +84,25 @@ PXLABSLinkMonitor::PXLABSLinkMonitor(QObject* parent)
     _retry.setInterval(kReconnectMs);
     connect(&_retry, &QTimer::timeout, this, &PXLABSLinkMonitor::_connectNow);
 
+    auto* freshness = new QTimer(this);
+    connect(freshness, &QTimer::timeout, this, [this]() {
+        if (_live) {
+            _recompute();
+        }
+    });
+    freshness->start(500);
     _stale.setSingleShot(true);
     _stale.setInterval(kStaleMs);
     connect(&_stale, &QTimer::timeout, this, &PXLABSLinkMonitor::_onStale);
 
     _connectNow();
+}
+
+PXLABSLinkMonitor::~PXLABSLinkMonitor()
+{
+    // Socket destruction can emit disconnected after the stream table is gone.
+    QObject::disconnect(&_sock, nullptr, this, nullptr);
+    _sock.abort();
 }
 
 void PXLABSLinkMonitor::setEndpoint(const QString& host, int port)
@@ -161,6 +175,13 @@ QString PXLABSLinkMonitor::_resolveHost() const
     }
 
     QFile cfg(QCoreApplication::applicationDirPath() + QStringLiteral("/config/ssh_config.json"));
+#ifdef Q_OS_WIN
+    cfg.setFileName(qEnvironmentVariable("APPDATA") + QStringLiteral("/PXLABS/G-Control4/ssh_config.json"));
+    if (!cfg.exists()) {
+        cfg.setFileName(qEnvironmentVariable("ProgramW6432", qEnvironmentVariable("ProgramFiles"))
+                        + QStringLiteral("/G-Control/config/ssh_config.json"));
+    }
+#endif
     if (cfg.open(QIODevice::ReadOnly)) {
         const QString relayIp = QJsonDocument::fromJson(cfg.readAll()).object()
                                     .value(QLatin1String("relay_ip")).toString();
@@ -246,6 +267,7 @@ void PXLABSLinkMonitor::_handleMessage(const QJsonObject& msg)
 
     const QString id = msg.value(QLatin1String("id")).toString(QStringLiteral("unknown"));
     Stream& s = _streams[id];
+    s.lastSeen.start();
     s.isRx = (type == QLatin1String("rx"));
     s.lastMsg = msg;
 
@@ -390,6 +412,15 @@ void PXLABSLinkMonitor::_recompute()
 
     for (auto it = _streams.constBegin(); it != _streams.constEnd(); ++it) {
         const Stream& s = it.value();
+        if (s.lastSeen.elapsed() >= 3000) {
+            _live = false;
+            _linkPct = _airPct = -1;
+            _state = QStringLiteral("OFFLINE");
+            _limitingStream = it.key();
+            _antennas.clear();
+            emit statsChanged();
+            return;
+        }
         air += _airMbitOf(s);
         if (!s.isRx || s.hist.isEmpty()) {
             continue;

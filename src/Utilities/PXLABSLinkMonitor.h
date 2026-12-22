@@ -26,6 +26,7 @@
 #include <QString>
 #include <QTcpSocket>
 #include <QTimer>
+#include <QElapsedTimer>
 #include <QVariantList>
 #include <QVector>
 
@@ -52,6 +53,7 @@ class PXLABSLinkMonitor : public QObject
 
 public:
     explicit PXLABSLinkMonitor(QObject* parent = nullptr);
+    ~PXLABSLinkMonitor() override;
 
     bool         connected()      const { return _sock.state() == QAbstractSocket::ConnectedState; }
     bool         live()           const { return _live; }
@@ -95,6 +97,7 @@ private:
         double snr = -1;                       // -1 = no SNR-reporting antenna
     };
     struct Stream {
+        QElapsedTimer lastSeen;
         bool           isRx = false;
         QVector<Entry> hist;                   // last 10 entries
         QJsonObject    lastMsg;

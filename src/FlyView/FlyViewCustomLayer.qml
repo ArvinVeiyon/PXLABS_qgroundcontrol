@@ -585,8 +585,11 @@ Item {
                                     // wfbModeSwitch carries per-mode RF profiles — both modes
                                     // share one wifibroadcast.cfg, so plain wfbSwitch would let
                                     // cluster inherit standalone's radio settings.
-                                    _runPanelCmd(Pxlabs.relay.wfbModeSwitch("standalone"), "Switching to Standalone…")
-                                    wfbCheckTimer.restart()
+                                    _confirm(qsTr("Radio mode"), qsTr("Switch to Standalone? The radio link may drop."), function() {
+                                        const request = Pxlabs.relay.wfbModeSwitch("standalone")
+                                        request.succeeded.connect(function() { wfbCheckTimer.restart() })
+                                        return request
+                                    }, qsTr("Switching to Standalone…"), qsTr("Radio mode changed"))
                                 }
                             }
                         }
@@ -607,8 +610,11 @@ Item {
                             }
                             MouseArea { id: wfbClMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                 onClicked: {
-                                    _runPanelCmd(Pxlabs.relay.wfbModeSwitch("cluster"), "Switching to Cluster…")
-                                    wfbCheckTimer.restart()
+                                    _confirm(qsTr("Radio mode"), qsTr("Switch to Cluster? The radio link may drop."), function() {
+                                        const request = Pxlabs.relay.wfbModeSwitch("cluster")
+                                        request.succeeded.connect(function() { wfbCheckTimer.restart() })
+                                        return request
+                                    }, qsTr("Switching to Cluster…"), qsTr("Radio mode changed"))
                                 }
                             }
                         }
