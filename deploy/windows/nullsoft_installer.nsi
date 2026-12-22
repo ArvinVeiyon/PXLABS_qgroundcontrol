@@ -38,10 +38,10 @@ RequestExecutionLevel admin
     ${EndIf}
 !macroend
 
-Name "${APPNAME}"
+Name "G-Control 4"
 Var StartMenuFolder
 
-InstallDir "$PROGRAMFILES64\${APPNAME}"
+InstallDir "$PROGRAMFILES64\G-Control 4"
 SetCompressor /SOLID /FINAL lzma
 
 !define MUI_HEADERIMAGE
@@ -49,8 +49,8 @@ SetCompressor /SOLID /FINAL lzma
 !define MUI_ICON "${INSTALLER_ICON}"
 !define MUI_UNICON "${INSTALLER_ICON}"
 
-!insertmacro MUI_PAGE_STARTMENU Application $StartMenuFolder
-!insertmacro MUI_PAGE_DIRECTORY
+
+
 !insertmacro MUI_PAGE_INSTFILES
 
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -60,99 +60,77 @@ SetCompressor /SOLID /FINAL lzma
 
 Section "Install" SecMain
     SectionIn RO
-    DetailPrint "Checking for 64 bit uninstaller"
-    SetRegView 64
-    ReadRegStr $R0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "UninstallString"
-    StrCmp $R0 "" doInstall checkUninstaller
-
-checkUninstaller:
-    ; Remove quotes from uninstaller path to check if file exists
-    StrCpy $R1 $R0 "" 1  ; Skip first quote
-    StrLen $R2 $R1
-    IntOp $R2 $R2 - 1    ; Remove last quote
-    StrCpy $R1 $R1 $R2
-
-    DetailPrint "Checking if uninstaller exists: $R1"
-    IfFileExists "$R1" doUninstall cleanupOrphanedRegistry
-
-cleanupOrphanedRegistry:
-    DetailPrint "Previous uninstaller not found, cleaning up orphaned registry keys..."
-    SetRegView 64
-    DeleteRegKey HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"
-    DeleteRegKey HKLM "SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\${EXENAME}.exe"
-    Goto doInstall
-
-doUninstall:
-    DetailPrint "Uninstalling previous version..."
-    ClearErrors
-    ExecWait "$R0 /S -LEAVE_DATA=1 _?=$INSTDIR"
-    ${If} ${Errors}
-        MessageBox MB_OK|MB_ICONEXCLAMATION "Failed to start previous uninstaller."
-        Abort
-    ${EndIf}
-    IntCmp $0 0 doInstall
-    MessageBox MB_OK|MB_ICONEXCLAMATION "Could not remove a previously installed ${APPNAME} version.$\n$\nPlease remove it before continuing."
+    StrCpy $INSTDIR "$PROGRAMFILES64\G-Control 4"
+    StrCpy $StartMenuFolder "G-Control 4"
+    IfFileExists "$INSTDIR\bin\*.*" 0 +3
+    MessageBox MB_OK "Uninstall G-Control 4 before reinstalling." /SD IDOK
     Abort
-
-doInstall:
     SetRegView 64
     SetOutPath $INSTDIR
     ; Install payload
-    File /r /x ${EXENAME}.pdb /x ${EXENAME}.lib /x ${EXENAME}.exp ${DESTDIR}\*.*
+    !ifndef APPVERSION
+        !error "Missing G-Control release version"
+    !endif
+    !if ! /FileExists "${DESTDIR}\bin\tools\pxlabs_cli.exe"
+        !error "Missing PXLABS CLI"
+    !endif
+    !if ! /FileExists "${DESTDIR}\bin\tools\wfb-link-monitor\wfb-link-monitor.exe"
+        !error "Missing WFB link monitor"
+    !endif
+    SetOutPath "$INSTDIR\bin"
+    File /r /x msvcp140d.dll /x vcruntime140d.dll /x vcruntime140_1d.dll /x concrt140d.dll /x ucrtbased.dll /x G-Control-before-review.exe /x ${EXENAME}.pdb /x ${EXENAME}.lib /x ${EXENAME}.exp "${DESTDIR}\bin\*.*"
+    SetOutPath "$INSTDIR\qml"
+    File /r "${DESTDIR}\qml\*.*"
+    SetOutPath "$INSTDIR\plugins"
+    File /r "${DESTDIR}\plugins\*.*"
+    SetOutPath "$INSTDIR\translations"
+    File /r "${DESTDIR}\translations\*.*"
+    SetOutPath "$INSTDIR"
 
     ; Create uninstaller and ARP data
     WriteUninstaller "$INSTDIR\${EXENAME}-Uninstall.exe"
-    WriteRegStr   HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "DisplayName"    "${APPNAME}"
-    WriteRegStr   HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "UninstallString" "$\"$INSTDIR\${EXENAME}-Uninstall.exe$\""
-    WriteRegStr   HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "DisplayIcon"     "$INSTDIR\bin\${EXENAME}.exe"
-    WriteRegStr   HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "InstallLocation" "$INSTDIR"
-    WriteRegDWORD HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "NoModify" 1
-    WriteRegDWORD HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "NoRepair" 1
+    WriteRegStr   HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\G-Control 4" "DisplayName"    "G-Control 4"
+    WriteRegStr   HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\G-Control 4" "UninstallString" "$\"$INSTDIR\${EXENAME}-Uninstall.exe$\""
+    WriteRegStr   HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\G-Control 4" "DisplayIcon"     "$INSTDIR\bin\${EXENAME}.exe"
+    WriteRegStr   HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\G-Control 4" "InstallLocation" "$INSTDIR"
+    WriteRegDWORD HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\G-Control 4" "NoModify" 1
+    WriteRegDWORD HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\G-Control 4" "NoRepair" 1
     !ifdef ORGNAME
-        WriteRegStr HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "Publisher" "${ORGNAME}"
+        WriteRegStr HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\G-Control 4" "Publisher" "PXLABS"
     !endif
     !ifdef APPVERSION
-        WriteRegStr HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "DisplayVersion" "${APPVERSION}"
+        WriteRegStr HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\G-Control 4" "DisplayVersion" "${APPVERSION}"
     !endif
 
-    ; WER dumps for crash triage
-    WriteRegDWORD    HKLM "SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\${EXENAME}.exe" "DumpCount" 5
-    WriteRegDWORD    HKLM "SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\${EXENAME}.exe" "DumpType" 1
-    WriteRegExpandStr HKLM "SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\${EXENAME}.exe" "DumpFolder" "%LOCALAPPDATA%\QGCCrashDumps"
-
-done:
     SetRegView lastused
 SectionEnd
 
 Section "Uninstall"
     SetRegView 64
-    ${GetParameters} $R0
-    ${GetOptions} $R0 "-LEAVE_DATA=" $R1
-    !insertmacro MUI_STARTMENU_GETFOLDER Application $StartMenuFolder
-
-    ; Remove files and shortcuts
     SetShellVarContext all
-    RMDir /r /REBOOTOK "$INSTDIR"
-    RMDir /r /REBOOTOK "$SMPROGRAMS\$StartMenuFolder\"
-    SetShellVarContext current
-
-    ${If} $R1 != 1
-        RMDir /r /REBOOTOK "$APPDATA\${ORGNAME}\"
-    ${EndIf}
-
-    ; Remove ARP + WER
-    DeleteRegKey HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"
-    DeleteRegKey HKLM "SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\${EXENAME}.exe"
+    StrCpy $StartMenuFolder "G-Control 4"
+    StrCmp $INSTDIR "$PROGRAMFILES64\G-Control 4" +2
+    Abort
+    RMDir /r /REBOOTOK "$INSTDIR\bin"
+    RMDir /r /REBOOTOK "$INSTDIR\qml"
+    RMDir /r /REBOOTOK "$INSTDIR\plugins"
+    RMDir /r /REBOOTOK "$INSTDIR\translations"
+    Delete "$INSTDIR\${EXENAME}-Uninstall.exe"
+    RMDir "$INSTDIR"
+    Delete "$SMPROGRAMS\$StartMenuFolder\G-Control 4.lnk"
+    Delete "$SMPROGRAMS\$StartMenuFolder\G-Control 4 (GPU Safe Mode).lnk"
+    RMDir "$SMPROGRAMS\$StartMenuFolder"
+    Delete "$DESKTOP\G-Control 4.lnk"
+    DeleteRegKey HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\G-Control 4"
 SectionEnd
 
 Section "Create Start Menu Shortcuts"
     SetRegView 64
     SetShellVarContext all
+    CreateShortCut "$DESKTOP\G-Control 4.lnk" "$INSTDIR\bin\${EXENAME}.exe"
     CreateDirectory "$SMPROGRAMS\$StartMenuFolder"
 
-    !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
-        CreateShortCut "$SMPROGRAMS\$StartMenuFolder\${APPNAME}.lnk" "$INSTDIR\bin\${EXENAME}.exe" "" "$INSTDIR\bin\${EXENAME}.exe" 0
-        CreateShortCut "$SMPROGRAMS\$StartMenuFolder\${APPNAME} (GPU Safe Mode).lnk" "$INSTDIR\bin\${EXENAME}.exe" "-swrast" "$INSTDIR\bin\${EXENAME}.exe" 0
-        !insertmacro DemoteShortCut "$SMPROGRAMS\$StartMenuFolder\${APPNAME} (GPU Safe Mode).lnk"
-    !insertmacro MUI_STARTMENU_WRITE_END
+        CreateShortCut "$SMPROGRAMS\$StartMenuFolder\G-Control 4.lnk" "$INSTDIR\bin\${EXENAME}.exe" "" "$INSTDIR\bin\${EXENAME}.exe" 0
+        CreateShortCut "$SMPROGRAMS\$StartMenuFolder\G-Control 4 (GPU Safe Mode).lnk" "$INSTDIR\bin\${EXENAME}.exe" "-swrast" "$INSTDIR\bin\${EXENAME}.exe" 0
+        !insertmacro DemoteShortCut "$SMPROGRAMS\$StartMenuFolder\G-Control 4 (GPU Safe Mode).lnk"
 SectionEnd

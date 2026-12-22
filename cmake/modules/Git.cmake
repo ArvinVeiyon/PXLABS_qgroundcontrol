@@ -150,6 +150,11 @@ endif()
 # Strip 'v' prefix if present (e.g., v1.2.3 -> 1.2.3)
 string(REGEX REPLACE "^v" "" QGC_APP_VERSION_CLEAN "${QGC_APP_VERSION}")
 
+if(QGC_APP_NAME STREQUAL "G-Control")
+    set(QGC_APP_VERSION_CLEAN "4.0.0")
+    set(QGC_APP_VERSION_STR "4.0.0")
+endif()
+
 # Extract version components using regex
 if(QGC_APP_VERSION_CLEAN MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)")
     set(QGC_APP_VERSION "${QGC_APP_VERSION_CLEAN}")

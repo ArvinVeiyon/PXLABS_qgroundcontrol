@@ -287,6 +287,12 @@ Rectangle {
                         visible:    pageName === "Divider"
                     }
 
+                    QGCLabel {
+                        visible: pageColumn.model.nameKey === "Connection" && !pageColumn.isSearching
+                        text: qsTr("System")
+                        font.bold: true
+                    }
+
                     // Page button
                     SettingsButton {
                         Layout.fillWidth: true

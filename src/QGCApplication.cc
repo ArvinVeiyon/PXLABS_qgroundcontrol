@@ -1,11 +1,13 @@
 #include "QGCApplication.h"
 #include "PXLABSApi.h"
-#include "PXLABSCommandRunner.h"
 #include "PXLABSLinkMonitor.h"
 #include <QtQml/qqml.h>
 
 #include <QtCore/QEvent>
 #include <QtCore/QFile>
+#include <QtCore/QDir>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QMetaMethod>
 #include <QtCore/QMetaObject>
 #include <QtCore/QRegularExpression>
@@ -97,8 +99,6 @@ QGCApplication::QGCApplication(int& argc, char* argv[], const QGCCommandLinePars
 #endif
     }
     setApplicationName(applicationName);
-    // PXLABS integration — additive singleton
-    (void) qmlRegisterSingletonType<PXLABSCommandRunner>("QGroundControl.PXLABS", 1, 0, "PXLABSRunner", [](QQmlEngine *, QJSEngine *) { return new PXLABSCommandRunner(); });
     // PXLABS control-plane API facade (Pxlabs) + its returned/typed helper objects
     (void) qmlRegisterSingletonType<PXLABSApi>("QGroundControl.PXLABS", 1, 0, "Pxlabs", [](QQmlEngine *, QJSEngine *) { return new PXLABSApi(); });
     qmlRegisterUncreatableType<PXLABSRequest>      ("QGroundControl.PXLABS", 1, 0, "PXLABSRequest",       QStringLiteral("Returned by the Pxlabs API"));
@@ -108,13 +108,53 @@ QGCApplication::QGCApplication(int& argc, char* argv[], const QGCCommandLinePars
     // PXLABS live WFB link health (toolbar chip) — direct TCP to the relay 8103 JSON feed
     (void) qmlRegisterSingletonType<PXLABSLinkMonitor>("QGroundControl.PXLABS", 1, 0, "PxlabsLink", [](QQmlEngine *, QJSEngine *) { return new PXLABSLinkMonitor(); });
     setDesktopFileName(QGC_PACKAGE_NAME);
+#ifdef Q_OS_WIN
+    setOrganizationName(QStringLiteral("PXLABS"));
+#else
     setOrganizationName(QGC_ORG_NAME);
+#endif
     setOrganizationDomain(QGC_ORG_DOMAIN);
     setApplicationVersion(QString(QGC_APP_VERSION_STR));
 
     // Set settings format
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings settings;
+#ifdef Q_OS_WIN
+    if (applicationName == QStringLiteral("G-Control") && !fClearSettingsOptions) {
+        const QDir userDir(qEnvironmentVariable("APPDATA") + QStringLiteral("/PXLABS/G-Control4"));
+        QFile target(userDir.filePath(QStringLiteral("ssh_config.json")));
+        QFile legacy(qEnvironmentVariable("ProgramW6432", qEnvironmentVariable("ProgramFiles"))
+                     + QStringLiteral("/G-Control/config/ssh_config.json"));
+        if (!target.exists() && legacy.open(QIODevice::ReadOnly)) {
+            const QJsonObject old = QJsonDocument::fromJson(legacy.readAll()).object();
+            QJsonObject endpoints;
+            for (const auto& key : QStringList{QStringLiteral("primary_ip"), QStringLiteral("primary_port"),
+                                              QStringLiteral("secondary_ip"), QStringLiteral("secondary_port"),
+                                              QStringLiteral("username"), QStringLiteral("relay_ip"),
+                                              QStringLiteral("relay_ssh_port"), QStringLiteral("relay_username")}) {
+                if (old.contains(key)) {
+                    endpoints.insert(key, old.value(key));
+                }
+            }
+            if (!endpoints.isEmpty() && userDir.mkpath(QStringLiteral(".")) && target.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+                const QByteArray data = QJsonDocument(endpoints).toJson();
+                if (target.write(data) != data.size() || !target.flush()) {
+                    target.remove();
+                    qCWarning(QGCApplicationLog) << "Could not import legacy connection settings";
+                }
+            }
+        }
+    }
+    if (applicationName == QStringLiteral("G-Control") && !fClearSettingsOptions && !QFile::exists(settings.fileName())) {
+        QSettings daily(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("QGroundControl"), QStringLiteral("G-Control Daily"));
+        daily.setFallbacksEnabled(false);
+        for (const auto& key : daily.allKeys()) {
+            if (key != QStringLiteral("PXLABS/cliPath") && key != AppSettings::clearSettingsNextBootKey) {
+                settings.setValue(key, daily.value(key));
+            }
+        }
+    }
+#endif
     qCDebug(QGCApplicationLog) << "Settings location" << settings.fileName()
                                << "Is writable?:" << settings.isWritable();
 

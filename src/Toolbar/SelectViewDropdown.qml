@@ -78,7 +78,7 @@ ToolIndicatorPage {
                 implicitHeight: root._toolButtonHeight
                 Layout.fillWidth: true
                 text: qsTr("System Settings")
-                imageResource: "/res/QGCLogoWhite.svg"
+                imageResource: "qrc:/InstrumentValueIcons/drone.svg"
                 onClicked: {
                     if (mainWindow.allowViewSwitch()) {
                         mainWindow.closeIndicatorDrawer()

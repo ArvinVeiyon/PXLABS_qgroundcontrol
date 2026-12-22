@@ -122,6 +122,9 @@
             "visible": "ScreenTools.isDebug"
         },
         {
+            "divider": true
+        },
+        {
             "name": "Connection",
             "qml": "ConnectionControl.qml",
             "icon": "qrc:/InstrumentValueIcons/usb.svg"

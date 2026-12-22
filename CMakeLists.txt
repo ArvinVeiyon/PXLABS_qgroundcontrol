@@ -423,6 +423,15 @@ endif()
 # Installation & Packaging
 # ============================================================================
 
+if(WIN32 AND QGC_APP_NAME STREQUAL "G-Control")
+    set(PXLABS_HELPERS "" CACHE PATH "Release directory containing CLI and WFB monitor")
+    if(NOT EXISTS "${PXLABS_HELPERS}/pxlabs_cli.exe" OR
+       NOT EXISTS "${PXLABS_HELPERS}/wfb-link-monitor/wfb-link-monitor.exe")
+        message(FATAL_ERROR "Set PXLABS_HELPERS to the verified Windows helper directory")
+    endif()
+    install(PROGRAMS "${PXLABS_HELPERS}/pxlabs_cli.exe" DESTINATION bin/tools)
+    install(DIRECTORY "${PXLABS_HELPERS}/wfb-link-monitor" DESTINATION bin/tools)
+endif()
 include(Install)
 
 # ============================================================================
