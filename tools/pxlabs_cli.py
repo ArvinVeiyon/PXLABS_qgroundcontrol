@@ -28,6 +28,7 @@ import socket
 import subprocess
 import sys
 import time
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -50,7 +51,7 @@ CONFIG_PATH = ROOT / "config" / "ssh_config.json"
 LEGACY_PATH = CONFIG_PATH
 if sys.platform == "win32":
     CONFIG_PATH = Path(os.environ["APPDATA"]) / "PXLABS/G-Control4/ssh_config.json"
-    LEGACY_PATH = Path(os.environ.get("ProgramW6432") or os.environ["ProgramFiles"]) / "G-Control/config/ssh_config.json"
+    LEGACY_PATH = Path(os.environ.get("PROGRAMW6432") or os.environ["PROGRAMFILES"]) / "G-Control/config/ssh_config.json"
 
 # Full path confirmed in companion repo
 WFB_RLYCTL = "/usr/local/sbin/wfb-rlyctl"
@@ -123,19 +124,38 @@ def _trusted_client():
     return client
 
 
-def ssh_exec(host, port, username, password, command):
+def ssh_exec(host, port, username, password, command, *, until=None):
+    """Use a monotonic cutoff across the SSH handshake, command and response."""
     ssh = _trusted_client()
+    timer = None
+
+    def budget(cap):
+        if until is None:
+            return cap
+        left = until - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("SSH deadline expired")
+        return min(cap, left)
+
     try:
-        ssh.connect(host, int(port), username, password, timeout=10)
+        if until is not None:
+            timer = threading.Timer(budget(3600), ssh.close)
+            timer.daemon = True
+            timer.start()
+        ssh.connect(host, int(port), username, password, timeout=budget(10),
+                    banner_timeout=budget(10), auth_timeout=budget(10), channel_timeout=budget(10))
         sudo = command.startswith("sudo ")
         cmd = "sudo -Sk -p '' " + command[5:] if sudo else command
-        stdin, stdout, _ = ssh.exec_command(cmd, timeout=15)
+        stdin, stdout, _ = ssh.exec_command(cmd, timeout=budget(15))
         if sudo:
+            budget(15)
             stdin.write(password + "\n")
             stdin.flush()
         channel = stdout.channel
         channel.shutdown_write()
         deadline = time.monotonic() + 60
+        if until is not None:
+            deadline = min(deadline, until)
         out, err = bytearray(), bytearray()
         while True:
             if time.monotonic() >= deadline:
@@ -148,10 +168,13 @@ def ssh_exec(host, port, username, password, command):
                 break
             time.sleep(0.01)
         status = channel.recv_exit_status()
+        budget(1)
         return status == 0, out.decode(errors="ignore"), err.decode(errors="ignore"), status
     except Exception as e:
         return False, "", f"SSH error: {e}", 1
     finally:
+        if timer is not None:
+            timer.cancel()
         try:
             ssh.close()
         except Exception:
@@ -161,8 +184,10 @@ def ssh_exec(host, port, username, password, command):
 def sftp_get(host, port, username, password, remote_path, local_path):
     ssh = _trusted_client()
     try:
-        ssh.connect(host, int(port), username, password, timeout=10)
+        ssh.connect(host, int(port), username, password, timeout=10,
+                    banner_timeout=10, auth_timeout=10, channel_timeout=10)
         sftp = ssh.open_sftp()
+        sftp.get_channel().settimeout(15)
         sftp.get(remote_path, local_path)
         sftp.close()
         return True
@@ -179,8 +204,10 @@ def sftp_get(host, port, username, password, remote_path, local_path):
 def sftp_put_text(host, port, username, password, text, remote_path):
     ssh = _trusted_client()
     try:
-        ssh.connect(host, int(port), username, password, timeout=10)
+        ssh.connect(host, int(port), username, password, timeout=10,
+                    banner_timeout=10, auth_timeout=10, channel_timeout=10)
         sftp = ssh.open_sftp()
+        sftp.get_channel().settimeout(15)
         with sftp.open(remote_path, "w") as f:
             f.write(text)
         sftp.close()
@@ -615,26 +642,26 @@ def _wfb_secondary_ok(cfg):
     return bool(sec_ip) and is_reachable(sec_ip, sec_port, timeout=4)
 
 
-def _wfb_confirm_loop(routes, user, pw, deadline):
-    """Poll (host, port) routes until one accepts an SSH confirm touch, or the
-    deadline passes. Returns True once the watchdog confirm file is touched."""
-    while time.time() < deadline:
-        time.sleep(3)
+def _wfb_confirm_loop(routes, user, pw, deadline, marker=WFB_CFG_CONFIRM):
+    """Never start a late confirmation. Reserve time for subsequent phases."""
+    while time.monotonic() < deadline:
+        time.sleep(min(3, max(0, deadline - time.monotonic())))
         for host, port in routes:
-            if not is_reachable(host, port, timeout=3):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False
+            if not is_reachable(host, port, timeout=min(3, left)):
                 continue
-            ok, _o, _e, _s = ssh_exec(host, port, user, pw,
-                                      f"sudo touch {WFB_CFG_CONFIRM}")
-            if ok:
+            if time.monotonic() >= deadline:
+                return False
+            ok, _, _, _ = ssh_exec(host, port, user, pw, f"sudo touch {marker}", until=deadline)
+            if ok and time.monotonic() < deadline:
                 return True
     return False
 
 
 def _wfb_set_both(args, cfg):
-    """Apply the same params to companion FIRST, then relay. Neither end is
-    confirmed until both applied — on any failure no confirm is sent and both
-    watchdogs roll back, so the two configs always end up matching.
-    common.wifi_txpower is per-side by fleet convention and is rejected here."""
+    """Apply both before confirming. A lost acknowledgement can leave either end uncertain."""
     timeout      = int(args.timeout or 60)   # relay watchdog + confirm window
     comp_timeout = timeout * 2 + 60          # companion must outlive the relay phase
 
@@ -678,10 +705,14 @@ def _wfb_set_both(args, cfg):
             return 1
         orig_texts[name] = out
 
+    deadlines = {}
+
     def push_apply(name, text, tmo):
         host, port, user, pw = conns[name]
         if not sftp_put_text(host, port, user, pw, text, "/tmp/wfb-new.cfg"):
             return False
+        # Conservative start before the remote watchdog is armed, not after SSH returns.
+        deadlines[name] = time.monotonic() + tmo
         ok, out, err, st = ssh_exec(host, port, user, pw,
                                     f"sudo {WFB_CFG_APPLY} /tmp/wfb-new.cfg {tmo}")
         print(out.strip(), flush=True)
@@ -705,23 +736,20 @@ def _wfb_set_both(args, cfg):
         return 1
 
     print(f"[2/4] applying to relay (watchdog {timeout}s)…", flush=True)
-    if not push_apply("relay", new_texts["relay"], timeout):
-        print("ROLLED_BACK: relay apply failed — companion left unconfirmed; its "
-              f"watchdog restores the previous config within {comp_timeout}s, "
-              "ends stay matched", flush=True)
+    if time.monotonic() + timeout >= deadlines["companion"] or not push_apply("relay", new_texts["relay"], timeout):
+        print("OUTCOME UNKNOWN: relay apply incomplete. Verify rollback on both ends.", flush=True)
         return 1
 
     print("[3/4] waiting for companion, then confirming…", flush=True)
-    if not _wfb_confirm_loop(comp_routes, cuser, cpw,
-                             time.time() + max(timeout - 15, 15)):
-        print("ROLLED_BACK: companion unreachable — neither end confirmed; both "
-              "watchdogs restore the previous configs", flush=True)
+    cutoff = min(deadlines.values())
+    if not _wfb_confirm_loop(comp_routes, cuser, cpw, cutoff - 20):
+        print("OUTCOME UNKNOWN: companion confirmation missing. Check both ends after rollback.", flush=True)
         return 1
 
     print("[4/4] confirming relay…", flush=True)
     rhost, rport, ruser, rpw = conns["relay"]
     ok, _o, _e, _s = ssh_exec(rhost, rport, ruser, rpw,
-                              f"sudo touch {WFB_CFG_CONFIRM}")
+                              f"sudo touch {WFB_CFG_CONFIRM}", until=cutoff - 3)
     if ok:
         print("APPLIED_BOTH (companion + relay confirmed — new config kept)",
               flush=True)
@@ -733,8 +761,8 @@ def _wfb_set_both(args, cfg):
           "previous config…", file=sys.stderr, flush=True)
     if push_apply("companion", orig_texts["companion"], timeout) and \
        _wfb_confirm_loop(comp_routes, cuser, cpw,
-                         time.time() + max(timeout - 15, 15)):
-        print("REVERTED: both ends back on the previous config", flush=True)
+                         deadlines["companion"] - 8):
+        print("OUTCOME UNKNOWN: companion revert acknowledged. Verify relay rollback", flush=True)
         return 1
     print("MISMATCH_DANGER: relay rolled back but companion may still run the new "
           "config — verify both wifibroadcast.cfg manually!",
@@ -825,6 +853,7 @@ def _wfb_radio_action(args, cfg, target):
     # link we can never send the confirm, so the device restores itself.
     # Same contract as wfb-cfg-apply, but purely in-memory (nothing on disk
     # changes, so a unit restart is also a valid escape hatch).
+    deadline = time.monotonic() + revert_after - 5
     if revert_after > 0:
         watchdog = (
             f"sudo rm -f {WFB_RADIO_CONFIRM}; "
@@ -849,18 +878,7 @@ def _wfb_radio_action(args, cfg, target):
         return 0
 
     # Re-reach the device to prove the link survived, then keep the change.
-    deadline = time.time() + max(revert_after - 5, 5)
-    confirmed = False
-    while time.time() < deadline:
-        time.sleep(3)
-        if not is_reachable(host, port, timeout=3):
-            continue
-        cok, _o, _e, _s = ssh_exec(host, port, user, pw,
-                                   f"sudo touch {WFB_RADIO_CONFIRM}")
-        if cok:
-            confirmed = True
-            break
-
+    confirmed = _wfb_confirm_loop([(host, port)], user, pw, deadline, WFB_RADIO_CONFIRM)
     if confirmed:
         print("APPLIED_CONFIRMED (live only — restart the WFB unit to undo)", flush=True)
         return 0
@@ -978,6 +996,7 @@ def wfb_config_actions(args, cfg):
         else:
             src = WFB_CFG_DEFAULT
 
+        deadline = time.monotonic() + timeout - 8
         ok, out, err, st = ssh_exec(
             host, port, user, pw,
             f"sudo {WFB_CFG_APPLY} {src} {timeout}")
@@ -990,18 +1009,10 @@ def wfb_config_actions(args, cfg):
         # Poll until the device is reachable again, then send confirm so the
         # watchdog keeps the new cfg. If it never comes back, the device
         # rolls itself back at the timeout.
-        deadline = time.time() + max(timeout - 8, 10)
-        while time.time() < deadline:
-            time.sleep(3)
-            if not is_reachable(host, port, timeout=3):
-                continue
-            ok2, _o, _e, _s = ssh_exec(host, port, user, pw,
-                                       f"sudo touch {WFB_CFG_CONFIRM}")
-            if ok2:
-                print("APPLIED (confirmed — new config kept)", flush=True)
-                return 0
-        print("ROLLED_BACK (device unreachable — watchdog restores previous config)",
-              flush=True)
+        if _wfb_confirm_loop([(host, port)], user, pw, deadline):
+            print("APPLIED (confirmed — new config kept)", flush=True)
+            return 0
+        print("OUTCOME UNKNOWN: no confirmation. Verify rollback before retrying.", flush=True)
         return 1
 
     print(f"ERROR: unknown wfb-config action '{action}'", file=sys.stderr)
@@ -1482,6 +1493,8 @@ def main():
     parser = argparse.ArgumentParser(description="PXLABS CLI v2.2 — companion/relay control bridge")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
+    sub.add_parser("check-keyring", help="Probe the active credential backend without reading operator credentials")
+
     # companion
     p_comp = sub.add_parser("companion")
     p_comp.add_argument("action", choices=[
@@ -1564,6 +1577,14 @@ def main():
 
 
     args = parser.parse_args()
+    if args.cmd == "check-keyring":
+        backend = keyring.get_keyring()
+        print("Backend", type(backend).__module__, type(backend).__name__)
+        if sys.platform == "win32" and type(backend).__module__ != "keyring.backends.Windows":
+            return 1
+        backend.get_password("PXLABS-RC-diagnostic", "nonexistent-" + os.urandom(12).hex())
+        print("Keyring lookup succeeded")
+        return 0
     if getattr(args, "credentials_stdin", False):
         credentials = json.loads(sys.stdin.buffer.read().decode("utf-8"))
         args.companion_password = credentials.get("companion-password")

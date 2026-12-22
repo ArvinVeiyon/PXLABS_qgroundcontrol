@@ -21,7 +21,6 @@ a = Analysis(
          'keyring.backends.fail',
          'jaraco.classes',
          'jaraco.functools',
-         'jaraco.text',
          'importlib_metadata',
          'pkg_resources']
     ),
@@ -38,9 +37,8 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name='pxlabs_cli',
     debug=False,
     bootloader_ignore_signals=False,
@@ -55,3 +53,6 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
 )
+
+# A single process lets QProcess own and terminate the actual CLI.
+dist = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name='pxlabs_cli')
