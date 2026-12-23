@@ -42,7 +42,12 @@ Rectangle {
       : _state === "unconfirmed" ? qsTr("✗ Hold NOT confirmed: use the RC kill switch")
       : ""
 
-    visible: supported
+    // Shown only when it matters (Vinoth 2026-12-24): ARMED and in a non-manual mode
+    // (AutoNav, Mission, Return, Hold, ...). Disarmed or in a stick mode the RC is in control.
+    // A pending/failed result stays visible until it resolves.
+    readonly property var _manualModes: ["Manual", "Acro", "Stabilized", "Position", "Altitude", "Rattitude"]
+    readonly property bool needed: supported && _v.armed && _manualModes.indexOf(_v.flightMode) < 0
+    visible: needed || (supported && (_state === "sent" || _state === "unconfirmed"))
     width:  col.implicitWidth + ScreenTools.defaultFontPixelWidth * 2
     height: col.implicitHeight + ScreenTools.defaultFontPixelHeight * 0.6
     radius: ScreenTools.defaultFontPixelHeight * 0.4
