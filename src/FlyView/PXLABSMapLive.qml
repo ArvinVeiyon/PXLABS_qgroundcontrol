@@ -24,7 +24,23 @@ Item {
     property bool   wanted:    false
     readonly property bool active: _stream !== null
     property var    pose:      null          // {x, y, yaw} in odom, or null when stale
-    property var    scan:      []            // [{a, r}] beam angle (rad, base frame) and range (m)
+    property var    scan:      []            // [{a, r}] beam angle (rad, LIDAR frame) and range (m)
+    // Lidar mount on the rover (base_link -> lidar_link), so points can be drawn in the
+    // rover frame. Default = ROZ-NAV2 TF read 2026-12-23: x 0.331, y 0.048 m, yaw -90 deg.
+    // A "mount":{x,y,yaw} object in the stream's scan (if the companion adds one) overrides it.
+    readonly property var defaultMount: ({ x: 0.331, y: 0.048, yaw: -Math.PI / 2 })
+    property var    mount:     defaultMount
+
+    // One beam -> metres on screen around the rover: {e: right, n: up}.
+    // robotFrame: heading up (mini window). Else odom frame, rotated by the pose yaw (Indoor view).
+    function project(beam, yaw, robotFrame) {
+        const m = mount || { x: 0, y: 0, yaw: 0 }
+        const bx = m.x + beam.r * Math.cos(m.yaw + beam.a)   // rover frame: +x forward, +y left
+        const by = m.y + beam.r * Math.sin(m.yaw + beam.a)
+        if (robotFrame) return { e: -by, n: bx }
+        const c = Math.cos(yaw), s = Math.sin(yaw)
+        return { e: bx * c - by * s, n: bx * s + by * c }
+    }
     property real   rangeMax:  25
     property var    path:      []            // [{x, y}] odom positions, thinned
     property bool   rec:       false
@@ -103,6 +119,8 @@ Item {
             }
             scan = pts
             lastMs = Date.now()
+            if (s.mount && typeof s.mount.x === "number" && typeof s.mount.y === "number" && typeof s.mount.yaw === "number")
+                mount = { x: s.mount.x, y: s.mount.y, yaw: s.mount.yaw }
         } else {
             scan = []
         }
@@ -110,6 +128,7 @@ Item {
     }
 
     function _start() {
+        mount = defaultMount             // a new stream starts from the default mount (Codex R9)
         if (_stream !== null || !wanted) return
         const st = Pxlabs.companion.mapLive()
         _stream = st

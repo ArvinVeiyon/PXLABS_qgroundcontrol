@@ -133,4 +133,39 @@ TestCase {
             scan: { angle_min: 0, angle_inc: 0.1, range_max: 25, n: 1, r_mm_b64: b64([1000, 2000]) } }))
         compare(live.lastMs, 0)
     }
+
+    // ---- lidar mount (bench 2026-12-23, Codex R9) ----------------------------
+    function near(a, b) { return Math.abs(a - b) < 1e-6 }
+    function test_mount_default_is_rozn2_lidar() {
+        compare(live.mount.x, 0.331); compare(live.mount.y, 0.048); compare(live.mount.yaw, -Math.PI / 2)
+    }
+    // An obstacle 1 m straight ahead of the LIDAR is seen at lidar angle +90 deg (yaw -90 mount).
+    function test_front_beam_drawn_ahead_in_mini_window() {
+        const q = live.project({ a: Math.PI / 2, r: 1 }, 0, true)
+        verify(near(q.n, 1.331), "n " + q.n)          // up = ahead of the arrow
+        verify(near(q.e, -0.048), "e " + q.e)         // lidar 4.8 cm left of centre -> screen left
+    }
+    function test_front_beam_ahead_of_arrow_odom_yaw0() {
+        const q = live.project({ a: Math.PI / 2, r: 1 }, 0, false)   // arrow points right
+        verify(near(q.e, 1.331) && near(q.n, 0.048), JSON.stringify(q))
+    }
+    function test_front_beam_ahead_of_arrow_odom_yaw90() {
+        const q = live.project({ a: Math.PI / 2, r: 1 }, Math.PI / 2, false)   // arrow points up
+        verify(near(q.n, 1.331) && near(q.e, -0.048), JSON.stringify(q))
+    }
+    function test_left_beam_drawn_left() {
+        const q = live.project({ a: Math.PI, r: 1 }, 0, true)   // lidar +180 deg = rover left
+        verify(q.e < -0.9 && near(q.n, 0.331), JSON.stringify(q))
+    }
+    function test_stream_mount_override_then_reconnect_resets() {
+        live.wanted = true
+        Pxlabs.streams[0].line(JSON.stringify({ t: 1, pose: null, rec: false,
+            scan: { angle_min: 0, angle_inc: 0.1, range_max: 25, n: 2, r_mm_b64: b64([1000, 2000]),
+                    mount: { x: 0.1, y: 0.2, yaw: 0 } } }))
+        compare(live.mount.x, 0.1); compare(live.mount.y, 0.2); compare(live.mount.yaw, 0)
+        live.wanted = false
+        live.wanted = true                         // new stream without mount metadata
+        compare(live.mount.yaw, -Math.PI / 2)
+        compare(live.mount.x, 0.331)
+    }
 }

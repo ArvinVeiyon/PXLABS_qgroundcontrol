@@ -26,6 +26,8 @@ Rectangle {
     required property var recorder
     property var  live:   null          // PXLABSMapLive (shared, owned by MainWindow)
     property bool liveOn: true          // operator switch for the live lidar in this view
+    // Live view orientation: rover arrow always up (default) or fixed odom axes. Remembered.
+    property bool headingUp: QGroundControl.loadGlobalSetting("pxlabs_indoor_heading_up", "1") !== "0"
 
     property string _canvasMode: "live" // live | map
     property real   _livePxPerM: 40
@@ -536,6 +538,7 @@ Rectangle {
             visible: _root._canvasMode === "live"
             live: _root.live
             pxPerM: _root._livePxPerM
+            headingUp: _root.headingUp
         }
 
         // Saved map (nav2_map_server PNG: top row = max y, origin = bottom-left pixel)
@@ -617,6 +620,15 @@ Rectangle {
                     checked: _root.liveOn
                     onClicked: _root.liveOn = checked
                 }
+                QGCCheckBox {
+                    visible: _root._canvasMode === "live"
+                    text: qsTr("Heading up")
+                    checked: _root.headingUp
+                    onClicked: {
+                        _root.headingUp = checked
+                        QGroundControl.saveGlobalSetting("pxlabs_indoor_heading_up", checked ? "1" : "0")
+                    }
+                }
                 QGCButton {
                     visible: _root._canvasMode === "live"
                     text: qsTr("Clear path")
@@ -627,7 +639,8 @@ Rectangle {
                     font.pointSize: _small
                     color: "#8090A8"
                     text: _root._canvasMode === "live"
-                          ? (_root.live && _root.live.fresh ? qsTr("odom (drifts) · %1 pts").arg(_root.live.scan.length) : "")
+                          ? (_root.live && _root.live.fresh ? (_root.headingUp ? qsTr("heading up · ") : qsTr("odom axes · "))
+                             + qsTr("odom (drifts) · %1 pts").arg(_root.live.scan.length) : "")
                           : (recorder.mapView ? qsTr("%1 × %2 m · %3 m/cell").arg((recorder.mapView.width * recorder.mapView.resolution).toFixed(1))
                                                   .arg((recorder.mapView.height * recorder.mapView.resolution).toFixed(1)).arg(recorder.mapView.resolution) : "")
                 }

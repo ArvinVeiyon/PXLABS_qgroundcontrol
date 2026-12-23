@@ -2,8 +2,9 @@
  *
  * PXLABS G-Control: draws the live lidar scan, driven path and rover.
  *
- * robotFrame = false (Indoor view): odom frame, x right / y up, view follows
- *   the rover; path in blue, scan points in the world, rover triangle.
+ * robotFrame = false (Indoor view): odom frame, view follows the rover; path in
+ *   blue, scan points in the world, rover triangle. headingUp (default) turns the
+ *   world so the rover always points up; off = odom x right / y up.
  * robotFrame = true (Fly View mini window): rover at the centre, heading up;
  *   scan only.
  * Odometry drifts: this is a live picture, not the saved map.
@@ -19,6 +20,7 @@ Canvas {
 
     property var  live:       null
     property bool robotFrame: false
+    property bool headingUp:  true          // Indoor view: rover arrow always points up (Vinoth 2026-12-24)
     property real pxPerM:     robotFrame ? Math.min(width, height) / 12 : 40
     property real gridStepM:  1.0
 
@@ -31,6 +33,7 @@ Canvas {
     onWidthChanged:  requestPaint()
     onHeightChanged: requestPaint()
     onPxPerMChanged: requestPaint()
+    onHeadingUpChanged: requestPaint()
 
     onPaint: {
         const ctx = getContext("2d")
@@ -43,9 +46,12 @@ Canvas {
         const pose = live.pose
         const ox = pose ? pose.x : 0, oy = pose ? pose.y : 0
 
-        // world (odom) -> screen, view centred on the rover
-        function wx(x) { return cx + (x - ox) * k }
-        function wy(y) { return cy - (y - oy) * k }
+        const yaw = pose ? pose.yaw : 0
+        // Odom view: turn the world by theta so the heading points up (0 = fixed odom view).
+        const theta = (!robotFrame && headingUp) ? (Math.PI / 2 - yaw) : 0
+        // world (odom) -> local layer coords around the rover (layer is rotated by theta)
+        function lx(x) { return (x - ox) * k }
+        function ly(y) { return -(y - oy) * k }
 
         // grid
         ctx.strokeStyle = "#16202E"
@@ -60,42 +66,51 @@ Canvas {
                 }
                 ctx.stroke()
             } else {
-                const x0 = cx - ((ox * k) % step) - Math.ceil(cx / step) * step
-                const y0 = cy + ((oy * k) % step) - Math.ceil(cy / step) * step
+                const half = Math.hypot(width, height) / 2      // covers the screen at any rotation
+                const halfM = half / k, g = gridStepM
+                ctx.save()
+                ctx.translate(cx, cy)
+                ctx.rotate(-theta)
                 ctx.beginPath()
-                for (let x = x0; x < width; x += step) { ctx.moveTo(x, 0); ctx.lineTo(x, height) }
-                for (let y = y0; y < height; y += step) { ctx.moveTo(0, y); ctx.lineTo(width, y) }
+                for (let gx = Math.ceil((ox - halfM) / g) * g; gx <= ox + halfM; gx += g) {
+                    ctx.moveTo(lx(gx), -half); ctx.lineTo(lx(gx), half)
+                }
+                for (let gy = Math.ceil((oy - halfM) / g) * g; gy <= oy + halfM; gy += g) {
+                    ctx.moveTo(-half, ly(gy)); ctx.lineTo(half, ly(gy))
+                }
                 ctx.stroke()
+                ctx.restore()
             }
         }
 
         // path (Indoor only)
         const path = live.path
         if (!robotFrame && path.length > 1) {
+            ctx.save()
+            ctx.translate(cx, cy)
+            ctx.rotate(-theta)
             ctx.strokeStyle = "#3A8DFF"
             ctx.lineWidth = 2
             ctx.beginPath()
-            ctx.moveTo(wx(path[0].x), wy(path[0].y))
-            for (let i = 1; i < path.length; ++i) ctx.lineTo(wx(path[i].x), wy(path[i].y))
+            ctx.moveTo(lx(path[0].x), ly(path[0].y))
+            for (let i = 1; i < path.length; ++i) ctx.lineTo(lx(path[i].x), ly(path[i].y))
             ctx.stroke()
+            ctx.restore()
         }
 
         // scan points: robot frame always; odom frame only with a fresh pose
         const scan = (robotFrame || (pose && live.poseFresh)) && live.fresh ? live.scan : []
         ctx.fillStyle = "#FF6A4A"
-        const yaw = pose ? pose.yaw : 0
         const d = Math.max(2, k * 0.04)
+        const ct = Math.cos(theta), st = Math.sin(theta)
+        // Beam (lidar frame) -> rover frame via the lidar mount -> screen (PXLABSMapLive.project).
+        // Bench 2026-12-23: the D500 is yawed -90 deg on the rover; raw angles drew the front
+        // 90 deg anticlockwise of the arrow.
         for (let i = 0; i < scan.length; ++i) {
-            const p = scan[i]
-            let sx, sy
-            if (robotFrame) {
-                // heading up: forward (+x) = up, left (+y) = screen left
-                sx = cx - p.r * Math.sin(p.a) * k
-                sy = cy - p.r * Math.cos(p.a) * k
-            } else {
-                sx = cx + p.r * Math.cos(yaw + p.a) * k
-                sy = cy - p.r * Math.sin(yaw + p.a) * k
-            }
+            const q = live.project(scan[i], yaw, robotFrame)
+            const e = q.e * ct - q.n * st, n = q.e * st + q.n * ct   // view rotation (heading up)
+            const sx = cx + e * k
+            const sy = cy - n * k
             if (sx < -d || sy < -d || sx > width + d || sy > height + d) continue
             ctx.fillRect(sx - d / 2, sy - d / 2, d, d)
         }
@@ -103,7 +118,7 @@ Canvas {
         // rover triangle
         ctx.save()
         ctx.translate(cx, cy)
-        ctx.rotate(robotFrame ? 0 : -yaw + Math.PI / 2)
+        ctx.rotate(robotFrame ? 0 : -yaw + Math.PI / 2 - theta)   // heading up -> 0 (points up)
         const s = Math.max(7, k * 0.25)
         ctx.fillStyle = pose && live.poseFresh ? "#7CFFB0" : "#607080"
         ctx.beginPath()
