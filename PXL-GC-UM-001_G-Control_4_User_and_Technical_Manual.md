@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | PXL-GC-UM-001 |
-| Revision | A (draft for operator review) |
+| Revision | B (draft for operator review) |
 | Date | 2026-12-24 |
 | Applies to | G-Control 4.0.0, tag `PXLABS-v4.0.0-rc8` (commit `9c29d0587`) and later local builds |
 | Base | QGroundControl 5.1.5 (tag `qgc-v5.1.5-base`) |
@@ -16,6 +16,7 @@
 | Rev | Date | Change |
 |---|---|---|
 | A | 2026-12-24 | First issue. Common manual for G-Control 4; Indoor chapter (§6) written in full. Outdoor AutoNav (§7) recorded as agreed design, not built. |
+| B | 2026-12-24 | §6.10: rover command names and behaviour from the companion reply (`2026-12-24_reply_start_sequence_and_nav_commands.md`); §13 open items updated. |
 
 ---
 
@@ -278,7 +279,27 @@ To return to flying, press **◀ Fly**.
 
 6.10.2 This differs on purpose from PX4 Mission mode, where entering the mode starts the route at once.
 
-6.10.3 Speed and time limits (proposed, **not yet confirmed**): 0.3 m/s indoor, 10 minutes per mission, 600 s longest wait. Final values will come from the companion (Nav2) and PX4 limits; G-Control will show them before Start and may allow a lower speed, never a higher one.
+6.10.3 **Rover side (companion `rover_nav_manager`, ros2_ws `5145e1e`)** — built and tested offline, **not deployed on the rover**:
+
+| Command | Effect | Moves the rover? |
+|---|---|---|
+| `plan-preview` | planned path for a goal | no |
+| `goto-load` / `mission-load` | store and check a goal / mission; no Nav2 goal is created | no |
+| `nav-start` | start the loaded plan; refused unless armed, in AutoNav, plan loaded and position fresh | **yes** |
+| `nav-status` | state and reason; G-Control must call it at least every 1 s (keep-alive) | no |
+| `nav-cancel` | cancel every goal, drop the plan | stops |
+
+6.10.4 Rover behaviour:
+- Armed in AutoNav with no started plan → zero velocity, state `waiting_start`.
+- A loaded plan is **dropped** after 10 min without Start, on cancel, on manager restart (reboot, map change) and on **any exit from AutoNav or disarm**. To continue after HOLD: Send again, then Start. *(Operator decision pending: keep this, or allow "Start again on the same plan".)*
+- No `nav-status` for 5 s → state `holding`, reason `link_lost`.
+- "Go here" re-target while driving = new `goto-load` + Start confirm; the goal is swapped without a stop (not over a running mission — cancel it first).
+- Speed cap 0.30 m/s (Nav2 speed limit). Indoor goals only at this revision (no GPS goals yet).
+- **Motion permit** (built, not deployed): `autonav_mode` zeroes the motors within 0.3 s unless the manager is actively driving a leg. Needs the operator's go and a wheels-off test.
+
+> **CAUTION** — The motion permit works only *inside* AutoNav. Whether PX4 keeps the last throttle when it leaves AutoNav is still untested (§2.3, throttle-drop test).
+
+6.10.5 Speed and time limits (proposed, **not yet confirmed**): 0.3 m/s indoor, 10 minutes per mission, 600 s longest wait. Final values will come from the companion (Nav2) and PX4 limits; G-Control will show them before Start and may allow a lower speed, never a higher one.
 
 ---
 
@@ -440,8 +461,9 @@ Exit codes: 0 OK, 1 unknown map, 2 bad input, 3 ROZ-NAV2 not reachable; SSH erro
 | # | Item | Owner |
 |---|---|---|
 | 13.1 | Relocalisation / `map_pose`: rover not shown on saved maps | companion |
-| 13.2 | Goal commands (`goto`, `mission-start`, `nav-status`, `nav-cancel`, `plan-preview`) | companion |
-| 13.3 | Path preview, Send, Start slide, live re-target in G-Control | G-Control (after 13.2) |
+| 13.2 | Goal commands (`plan-preview`, `goto-load`, `mission-load`, `nav-start`, `nav-status`, `nav-cancel`): built offline, deploy needs operator go after mapping drive, reloc pass rule and wheels-off tests | companion + operator |
+| 13.3 | Path preview, Send, Start slide (kept disabled until deploy), keep-alive, live re-target in G-Control | G-Control (next) |
+| 13.11 | Rule after a stop: re-Send + Start (companion default) or Start again on the same plan | operator decision |
 | 13.4 | Throttle-drop test, HOLD disarmed and armed (wheels off) | operator + companion |
 | 13.5 | Outdoor safety tests: RC loss, kill switch, standoff | operator |
 | 13.6 | Speed / time limits confirmed by the operator | operator |
