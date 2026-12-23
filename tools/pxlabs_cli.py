@@ -56,6 +56,29 @@ if sys.platform == "win32":
 # Full path confirmed in companion repo
 WFB_RLYCTL = "/usr/local/sbin/wfb-rlyctl"
 
+# Companion-side mapping command, contract v1 (companion Claude,
+# ~/pxlabs_docs/codex/outbox/2026-12-23_rover_map_contract.md). Runs on the
+# companion; the recorder itself runs on ROZ-NAV2. Exactly one JSON line on
+# stdout. Exit 0 = read "ok", 1 = refused/failed ("error"), 2 = usage,
+# 3 = ROZ-NAV2 unreachable. Absolute path: ~/bin is only on PATH in login shells.
+MAP_CMD = "/home/roz/bin/rover-map"
+MAP_ACTIONS = {"map-record-start": "record-start", "map-record-status": "record-status",
+               "map-record-stop": "record-stop", "map-list": "list"}
+# Contract v1: 1-40 of [A-Za-z0-9_-]. G-Control also requires a leading letter or
+# digit (stricter than v1, never looser). Used with fullmatch: no trailing newline.
+MAP_LABEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
+# End-to-end SSH deadline per action (s); the G-Control bus watchdog is a few s longer.
+MAP_DEADLINE_S = {"map-record-start": 50, "map-record-status": 20,
+                  "map-record-stop": 75, "map-list": 30}   # stop: companion ceiling 60 s
+# Exit code when the companion itself was not reached or the reply was lost
+# (SSH error / timeout): the remote outcome is UNKNOWN. 0-3 are rover-map's own.
+MAP_EXIT_SSH = 4
+MAP_BUILD_ACTIONS = {"map-build-start": "build-start", "map-build-status": "build-status",
+                     "map-build-stop": "build-stop"}
+MAP_BAG_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")      # bag folder name, no paths (contract R3)
+MAP_DEADLINE_S.update({"map-build-start": 40, "map-build-status": 20, "map-build-stop": 40,
+                       "map-get": 230})            # map-get: companion ceiling 180 s + fetch
+
 
 # ---------------------------------------------------------------------------
 # Config
@@ -1031,6 +1054,118 @@ def companion_camera_device(swap, front=True):
 # ---------------------------------------------------------------------------
 # companion subcommand
 # ---------------------------------------------------------------------------
+def ssh_stream_lines(host, port, username, password, command):
+    """Run a remote command and copy its stdout to ours line by line until it ends.
+    Used for display streams (rover-map live). Returns the remote exit status,
+    MAP_EXIT_SSH if the companion could not be reached or the link dropped."""
+    ssh = _trusted_client()
+    try:
+        ssh.connect(host, int(port), username, password, timeout=10,
+                    banner_timeout=10, auth_timeout=10, channel_timeout=10)
+        transport = ssh.get_transport()
+        transport.set_keepalive(2)
+        channel = transport.open_session(timeout=10)
+        channel.exec_command(command)
+        channel.shutdown_write()
+        buf = b""
+        last_rx = time.monotonic()
+        while True:
+            if channel.recv_ready():
+                data = channel.recv(65536)
+                if data:
+                    last_rx = time.monotonic()
+                    buf += data
+                    while b"\n" in buf:
+                        line, buf = buf.split(b"\n", 1)
+                        sys.stdout.write(line.decode(errors="ignore") + "\n")
+                    sys.stdout.flush()
+            if channel.recv_stderr_ready():
+                sys.stderr.write(channel.recv_stderr(65536).decode(errors="ignore"))
+                sys.stderr.flush()
+            if channel.exit_status_ready() and not channel.recv_ready():
+                break
+            if not transport.is_active() or time.monotonic() - last_rx > 15:
+                print("ERROR: live stream lost (no data for 15 s)", file=sys.stderr, flush=True)
+                return MAP_EXIT_SSH
+            time.sleep(0.02)
+        if buf.strip():
+            sys.stdout.write(buf.decode(errors="ignore") + "\n")
+            sys.stdout.flush()
+        return channel.recv_exit_status()
+    except Exception as e:
+        print(f"SSH error: {e}", file=sys.stderr, flush=True)
+        return MAP_EXIT_SSH
+    finally:
+        try:
+            ssh.close()
+        except Exception:
+            pass
+
+
+def _map_cache_dir():
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or str(Path.home())
+    return Path(base) / "PXLABS" / "G-Control4" / "maps"
+
+
+def map_get_fetch(ip, port, username, password, name):
+    """rover-map map-get <name> on the companion, then fetch the PNG + YAML to
+    %LOCALAPPDATA%/PXLABS/G-Control4/maps/<sha256>/ and verify the PNG sha256.
+    Prints one JSON line (the companion's keys + local_png / local_yaml)."""
+    import hashlib
+    until = time.monotonic() + MAP_DEADLINE_S["map-get"]
+    cmd = " ".join(shlex.quote(a) for a in [MAP_CMD, "map-get", name])
+    ok, out, err, st = ssh_exec(ip, port, username, password, cmd, until=until)
+    if not out and err.startswith("SSH error"):
+        print(err.strip() + "\nOUTCOME UNKNOWN: the companion did not answer.", file=sys.stderr, flush=True)
+        return MAP_EXIT_SSH
+    if not ok:
+        return run_cmd(ok, out, err, st)
+    try:
+        meta = json.loads([l for l in out.splitlines() if l.strip().startswith("{")][-1])
+    except Exception:
+        print(out.strip(), flush=True)
+        print("ERROR: unexpected map-get reply", file=sys.stderr, flush=True)
+        return 1
+    sha = str(meta.get("sha256") or "")
+    png, yml = meta.get("png"), meta.get("yaml")
+    if not (meta.get("ok") is True and re.fullmatch(r"[0-9a-fA-F]{64}", sha) and png and yml):
+        print(json.dumps(meta), flush=True)
+        print("ERROR: map-get reply is missing png/yaml/sha256", file=sys.stderr, flush=True)
+        return 1
+    dest = _map_cache_dir() / sha.lower()
+    dest.mkdir(parents=True, exist_ok=True)
+    local_png, local_yaml = dest / (name + ".png"), dest / (name + ".yaml")
+    have = local_png.exists() and hashlib.sha256(local_png.read_bytes()).hexdigest() == sha.lower()
+    # Download to a temp name and replace atomically: an interrupted transfer never
+    # leaves a partial final file (Codex R2-7).
+    def fetch(remote, final):
+        tmp = final.with_name(final.name + ".part")
+        tmp.unlink(missing_ok=True)
+        if not sftp_get(ip, port, username, password, remote, str(tmp)):
+            tmp.unlink(missing_ok=True)
+            return None
+        return tmp
+    if not have:
+        tmp = fetch(png, local_png)
+        if tmp is None:
+            return MAP_EXIT_SSH
+        if hashlib.sha256(tmp.read_bytes()).hexdigest() != sha.lower():
+            tmp.unlink(missing_ok=True)
+            print("ERROR: map PNG checksum mismatch after transfer", file=sys.stderr, flush=True)
+            return 1
+        os.replace(tmp, local_png)
+    # The YAML (origin, resolution) is small and has no checksum: always refresh it.
+    tmp = fetch(yml, local_yaml)
+    if tmp is None:
+        return MAP_EXIT_SSH
+    os.replace(tmp, local_yaml)
+    meta["local_png"] = str(local_png)
+    meta["local_yaml"] = str(local_yaml)
+    meta["fetched"] = not have
+    print(json.dumps(meta), flush=True)
+    return 0
+
+
 def companion_actions(args, cfg):
     ip, port = pick_companion_host(cfg)
     username = cfg.get("username", "roz")
@@ -1059,6 +1194,56 @@ def companion_actions(args, cfg):
         return 1
 
     swap = getattr(args, "swap", False)
+
+    if action == "map-live":
+        return ssh_stream_lines(ip, port, username, password,
+                                " ".join(shlex.quote(a) for a in [MAP_CMD, "live"]))
+
+    if action == "map-get":
+        if not MAP_LABEL_RE.fullmatch(args.name or ""):
+            print("ERROR: map name must be 1-40 chars: letters, digits, _ or -", file=sys.stderr)
+            return 2
+        return map_get_fetch(ip, port, username, password, args.name)
+
+    if action in MAP_BUILD_ACTIONS:
+        argv = [MAP_CMD, MAP_BUILD_ACTIONS[action]]
+        if action == "map-build-start":
+            if not MAP_BAG_RE.fullmatch(args.bag or ""):
+                print("ERROR: bag must be the recording folder name (letters, digits, _ or -, max 80)", file=sys.stderr)
+                return 2
+            if not MAP_LABEL_RE.fullmatch(args.map_name or ""):
+                print("ERROR: map name must be 1-40 chars: letters, digits, _ or - (start with a letter or digit)", file=sys.stderr)
+                return 2
+            argv += [args.bag, args.map_name]
+        until = time.monotonic() + MAP_DEADLINE_S[action]
+        ok, out, err, st = ssh_exec(ip, port, username, password,
+                                    " ".join(shlex.quote(a) for a in argv), until=until)
+        if not out and err.startswith("SSH error"):
+            print(err.strip() + "\nOUTCOME UNKNOWN: the companion did not answer.", file=sys.stderr, flush=True)
+            return MAP_EXIT_SSH
+        return run_cmd(ok, out, err, st)
+
+    if action in MAP_ACTIONS:
+        argv = [MAP_CMD, MAP_ACTIONS[action]]
+        if action == "map-record-start":
+            if not MAP_LABEL_RE.fullmatch(args.label or ""):
+                print("ERROR: map label must be 1-40 chars: letters, digits, _ or - (start with a letter or digit)", file=sys.stderr)
+                return 2
+            argv.append(args.label)
+        if action == "map-record-status" and getattr(args, "fast", False):
+            argv.append("--fast")   # companion R1: no rate measurement (~0.5 s)
+        if action == "map-list" and getattr(args, "all", False):
+            argv.append("--all")    # every .db, not only G-Control's maps
+        until = time.monotonic() + MAP_DEADLINE_S[action]
+        ok, out, err, st = ssh_exec(ip, port, username, password,
+                                    " ".join(shlex.quote(a) for a in argv), until=until)
+        if not out and err.startswith("SSH error"):
+            print(err.strip() + "\nOUTCOME UNKNOWN: the companion did not answer.", file=sys.stderr, flush=True)
+            return MAP_EXIT_SSH
+        if st == 127 or "No such file" in err or "command not found" in err:
+            err = (err.strip() + "\nERROR: companion mapping command '" + MAP_CMD +
+                   "' not found on the companion.").strip()
+        return run_cmd(ok, out, err, st)
 
     if action == "front-switch":
         device = companion_camera_device(swap, front=True)
@@ -1504,6 +1689,8 @@ def main():
         "wifi-temp",
         "capture-front", "capture-bottom",
         "reboot", "shutdown", "ssh-terminal",
+        "map-record-start", "map-record-status", "map-record-stop", "map-list",
+        "map-build-start", "map-build-status", "map-build-stop", "map-get", "map-live",
     ])
     p_comp.add_argument("--swap",       action="store_true", help="swap camera mapping")
     p_comp.add_argument("--device",     default=None, help="camera device path or stable id/alias (no default — "
@@ -1511,11 +1698,15 @@ def main():
     p_comp.add_argument("--resolution", default="1920x1080",   help="resolution e.g. 1920x1080")
     p_comp.add_argument("--fps",        default="60",          help="frames per second")
     p_comp.add_argument("--format",     default="MJPG",        help="pixel format e.g. MJPG or UYVY")
-    p_comp.add_argument("--all",        action="store_true",   help="camera-list: include non-streamable nodes")
+    p_comp.add_argument("--all",        action="store_true",   help="camera-list: include non-streamable nodes; map-list: every map, not only G-Control's")
     p_comp.add_argument("--id",         default="",            help="camera-set-alias: stable camera id")
     p_comp.add_argument("--name",       default="",            help="camera-set-alias: alias (1-32 chars)")
     p_comp.add_argument("--primary",    default="",            help="camera-apply: primary camera id/alias/dev")
     p_comp.add_argument("--secondary",  default="",            help="camera-apply: secondary PiP camera id/alias/dev")
+    p_comp.add_argument("--label",      default="",            help="map-record-start: recording label (letters, digits, _ -)")
+    p_comp.add_argument("--fast",       action="store_true",   help="map-record-status: skip topic-rate measurement")
+    p_comp.add_argument("--bag",        default="",            help="map-build-start: recording folder name")
+    p_comp.add_argument("--map-name",   default="",            help="map-build-start: new map name")
 
     # relay
     p_relay = sub.add_parser("relay")

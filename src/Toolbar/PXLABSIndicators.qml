@@ -8,7 +8,7 @@ import QGroundControl.PXLABS
 Item {
     id: _root
     QGCPalette { id: qgcPal }
-    implicitWidth: [pxAirChip, pxWfbLinkChip, pxConnChip, pxAirTxChip, pxLabsChip]
+    implicitWidth: [pxMapRecChip, pxAirChip, pxWfbLinkChip, pxConnChip, pxAirTxChip, pxLabsChip]
                    .reduce((width, chip) => width + chip.width + chip.anchors.rightMargin, 0)
     // PXLABS: Air-TX temp state (companion only — relay is a passive receiver, no heat concern)
     property string _pxWifiTemp:     "—"
@@ -100,6 +100,59 @@ Item {
     //-- PXLABS: AIR + WFB LINK chips (left of the Comp/Relay chip). Live values
     //-- from the PxlabsLink TCP client; clicking either opens the standalone
     //-- PyQt WFB Link Monitor (deep-dive window, future antenna-tracker control).
+
+    //-- PXLABS: "● MAP REC" — only while a mapping recording runs (or may run:
+    //-- status unknown after one was started). Opens/closes the Fly View mini window.
+    //-- Separate from QGC's own laptop-side FPV video record.
+    Rectangle {
+        id:                     pxMapRecChip
+        z:                      20
+        readonly property var   rec:   mainWindow.mappingRecorder
+        readonly property bool  shown: rec !== null && rec !== undefined && rec.showChip
+        visible:                shown
+        anchors.right:          pxAirChip.left
+        anchors.rightMargin:    shown ? ScreenTools.defaultFontPixelWidth * 0.6 : 0
+        anchors.verticalCenter: parent.verticalCenter
+        height:                 ScreenTools.defaultFontPixelHeight * 2.0
+        width:                  shown ? pxMapRecLabel.implicitWidth + ScreenTools.defaultFontPixelWidth * 2.4 : 0
+        radius:                 height * 0.3
+        color:                  shown && rec.healthBad ? "#5A1414" : "#4A3008"
+        border.color:           shown && rec.healthBad ? qgcPal.colorRed : qgcPal.colorOrange
+        border.width:           1
+
+        QGCLabel {
+            id:               pxMapRecLabel
+            anchors.centerIn: parent
+            // A pending Stop is unconfirmed: never claim plain REC then (Codex R5-1).
+            text:             !pxMapRecChip.shown ? ""
+                              : pxMapRecChip.rec.stopping ? qsTr("■ MAP STOPPING…")
+                              : pxMapRecChip.rec.recState === "recording" ? qsTr("● MAP REC") : qsTr("● MAP REC ?")
+            color:            qgcPal.text
+            font.pointSize:   ScreenTools.defaultFontPointSize
+            font.bold:        true
+        }
+
+        SequentialAnimation on opacity {
+            running: pxMapRecChip.shown
+            loops:   Animation.Infinite
+            NumberAnimation { to: 0.55; duration: 700 }
+            NumberAnimation { to: 1.0;  duration: 700 }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            cursorShape:  Qt.PointingHandCursor
+            // Toggle the Fly View mini window; from another view, go to Fly and open it.
+            onClicked: {
+                if (pxMapRecChip.rec.hudOpen) { pxMapRecChip.rec.hudOpen = false }
+                else {
+                    pxMapRecChip.rec.hudOpen = true
+                    // Opening the window is local; switching view respects navigation blocks.
+                    if (mainWindow.allowViewSwitch()) mainWindow.showFlyView()
+                }
+            }
+        }
+    }
 
     Rectangle {
         id:                     pxAirChip

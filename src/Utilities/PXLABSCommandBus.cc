@@ -24,6 +24,35 @@ bool radioWrite(const QStringList& args)
             QStringList{"switch", "set-nics"}.contains(args.value(2)));
 }
 
+// Mapping reads (status / list) may be killed so a mapping Stop is never stuck behind them.
+bool mapRead(const QStringList& args)
+{
+    return args.value(0) == "companion" &&
+           (args.value(1) == "map-record-status" || args.value(1) == "map-list" ||
+            args.value(1) == "map-build-status");
+}
+
+bool mapStop(const QStringList& args)
+{
+    return args.value(0) == "companion" && args.value(1) == "map-record-stop";
+}
+
+// Mapping commands use short watchdogs (seconds): a stalled status must not hold the queue.
+// The CLI applies its own end-to-end SSH deadline a few seconds earlier.
+int mapTimeoutS(const QStringList& args)
+{
+    if (args.value(0) != "companion") return 0;
+    const auto a = args.value(1);
+    if (a == "map-record-status") return 25;
+    if (a == "map-list")          return 35;
+    if (a == "map-record-start") return 55;
+    if (a == "map-build-start" || a == "map-build-stop") return 45;
+    if (a == "map-build-status") return 25;
+    if (a == "map-get")          return 240;  // companion: cold export up to 180 s + file fetch
+    if (a == "map-record-stop")  return 85;   // companion: up to 60 s internal (MCAP finalise + bag info)
+    return 0;
+}
+
 Permission permission(const QStringList& args)
 {
     const auto group = args.value(0);
@@ -34,7 +63,11 @@ Permission permission(const QStringList& args)
         (group == "wfb-config" && QStringList{"get", "params", "mode-profiles", "radio-get", "nic-info", "check-secondary"}.contains(action)) ||
         (group == "companion" && QStringList{"camera-list", "wifi-temp", "camera-query",
             "camera-apply", "camera-set-alias", "camera-params", "front-switch", "bottom-switch",
-            "split-front-bottom", "split-bottom-front", "capture-front", "capture-bottom"}.contains(action)) ||
+            "split-front-bottom", "split-bottom-front", "capture-front", "capture-bottom",
+            // Mapping only records sensors (no motion, no radio change) and is done while driving armed in Manual.
+            "map-record-start", "map-record-status", "map-record-stop", "map-list",
+            // Map build runs on ROZ-NAV2 (CPU only, no motion); map-get only reads a copy of the map.
+            "map-build-start", "map-build-status", "map-build-stop", "map-get"}.contains(action)) ||
         (group == "relay" && action == "wfb" &&
          QStringList{"refresh", "status", "logs", "view-config", "list-nics"}.contains(args.value(2)))) {
         return Permission::Allow;
@@ -179,6 +212,26 @@ PXLABSRequest* PXLABSCommandBus::enqueue(const QStringList& args, PXLABSRequest:
         return req;
     }
 
+    // A mapping Stop goes to the front of the queue and kills a running mapping
+    // read (any priority). The killed read completes silently (completeChanged only).
+    if (mapStop(args)) {
+        // Never ahead of a queued map-record-start: Stop must run after it (Codex R3-1).
+        int at = 0;
+        for (int i = 0; i < _queue.size(); ++i) {
+            if (_queue.at(i)->args().value(0) == "companion" &&
+                _queue.at(i)->args().value(1) == "map-record-start") {
+                at = i + 1;
+            }
+        }
+        _queue.insert(at, req);
+        if (at == 0 && _current && !_suppressCurrentFailure &&
+            (mapRead(_current->args()) || _current->priority() == PXLABSRequest::Background)) {
+            _suppressCurrentFailure = true;
+            _process->kill();
+        }
+        return req;
+    }
+
     // An Interactive request preempts a running Background poll — kill it now,
     // put ours at the front, and it starts as soon as the kill is reaped.
     if (_current && !_suppressCurrentFailure && priority == PXLABSRequest::Interactive &&
@@ -273,7 +326,9 @@ void PXLABSCommandBus::_launch(PXLABSRequest* req, bool recoveryConfirmed)
         _process->closeWriteChannel();
     }
     const int timeoutIndex = req->args().indexOf(QStringLiteral("--timeout"));
-    const int seconds = timeoutIndex < 0 ? 90 : qBound(60, req->args().value(timeoutIndex + 1).toInt(), 600) + 30;
+    const int mapS = mapTimeoutS(req->args());
+    const int seconds = mapS > 0 ? mapS
+                      : timeoutIndex < 0 ? 90 : qBound(60, req->args().value(timeoutIndex + 1).toInt(), 600) + 30;
     QTimer::singleShot(seconds * 1000, req, [this, req]() {
         if (_current == req) {
             if (radioActive()) {

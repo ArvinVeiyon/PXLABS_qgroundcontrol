@@ -1,0 +1,639 @@
+/****************************************************************************
+ *
+ * PXLABS G-Control: Indoor view (next to Fly / Plan in the view selector)
+ *
+ * Left panel: Mapping (record) · Maps (list, reloc status) · Mission (later).
+ * Centre: map canvas. It shows a placeholder until the companion provides
+ * live lidar + odom (request R2) and map export (R4).
+ *
+ * This view never moves the rover. There is no goal, no Go button and no
+ * "localised" claim unless a map's reloc_check passed.
+ * Recorder state is shared: mainWindow.mappingRecorder.
+ *
+ ****************************************************************************/
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+import QGroundControl
+import QGroundControl.Controls
+
+Rectangle {
+    id: _root
+    color: "#0B0F16"
+
+    required property var recorder
+    property var  live:   null          // PXLABSMapLive (shared, owned by MainWindow)
+    property bool liveOn: true          // operator switch for the live lidar in this view
+
+    property string _canvasMode: "live" // live | map
+    property real   _livePxPerM: 40
+    property real   _mapScale:   6      // screen px per map cell
+
+    function _zoom(f) {
+        if (_canvasMode === "live") _livePxPerM = Math.max(5, Math.min(400, _livePxPerM * f))
+        else _mapScale = Math.max(1, Math.min(40, _mapScale * f))
+    }
+    function _lastBag() {
+        const d = recorder.dir || ""
+        const parts = d.split("/").filter(function(x) { return x.length > 0 })
+        return parts.length ? parts[parts.length - 1] : ""
+    }
+    // "20261223_102407_map_20261223_1023" -> "map_20261223_1023"
+    function _mapNameFor(bag) {
+        let n = (bag || "").replace(/^[0-9]{8}_[0-9]{6}_/, "").replace(/[^A-Za-z0-9_-]/g, "")
+        n = n.replace(/^[^A-Za-z0-9]+/, "")
+        return n.substring(0, _maxLabel)
+    }
+    function _buildText(b) {
+        const name = b.map_name || "?"
+        switch (b.stage) {
+        case "starting": return qsTr("Building %1: starting…").arg(name)
+        case "playing":  return qsTr("Building %1: %2% · about %3 min left").arg(name)
+                                .arg(typeof b.progress === "number" ? Math.round(b.progress * 100) : "?")
+                                .arg(typeof b.eta_s === "number" ? Math.ceil(b.eta_s / 60) : "?")
+        case "saving":   return qsTr("Building %1: saving the map (up to ~3 min)…").arg(name)
+        case "done":     if (typeof b.nodes !== "number") return qsTr("⚠ %1 finished, but the node count is missing. Check it in the list before use.").arg(name)
+                         return b.nodes === 0 ? qsTr("✗ %1 is EMPTY (0 nodes): not usable. Check the recording had camera images and the rover moved.").arg(name)
+                                              : qsTr("✓ %1 built: %2 nodes%3.").arg(name).arg(b.nodes)
+                                                .arg(b.stopped === true ? qsTr(" (partial, build was stopped)") : "")
+        case "stopped":  return qsTr("Build of %1 stopped before playback: no usable map.").arg(name)
+        case "refused":  return qsTr("✗ Build refused: %1").arg(b.result || "?")
+        case "died":     return qsTr("✗ Build of %1 died on the rover.").arg(name)
+        default:         return ""
+        }
+    }
+    function _buildColor(b) {
+        if (b.stage === "done") return typeof b.nodes !== "number" ? "#FFC060" : b.nodes === 0 ? "#FF8080" : "#7CFFB0"
+        if (b.stage === "refused" || b.stage === "died") return "#FF8080"
+        if (b.stage === "stopped") return "#FFC060"
+        return "#FFD080"
+    }
+
+    property string _section: "mapping"     // mapping | maps | mission
+    readonly property real _pad:    ScreenTools.defaultFontPixelWidth
+    readonly property real _small:  ScreenTools.smallFontPointSize
+    readonly property real _maxLabel: 40     // contract v1: 1-40 of [A-Za-z0-9_-]
+
+    // Opening the view asks for fresh status and the map list.
+    Binding { target: recorder; property: "viewActive"; value: _root.visible }
+    onVisibleChanged: if (visible) { recorder.refresh(true); recorder.refreshBuild(false); if (_section === "maps") recorder.listMaps() }
+
+    function _hint(topic) {
+        if (topic.indexOf("manual_control_setpoint") >= 0) return qsTr("RC transmitter off?")
+        if (topic.indexOf("esc_status") >= 0)               return qsTr("ESCs unpowered?")
+        return ""
+    }
+    function _unionKeys(a, b) {
+        const out = Object.keys(a || {})
+        for (const k in (b || {})) if (out.indexOf(k) < 0) out.push(k)
+        return out
+    }
+    function _defaultLabel() { return "map_" + Qt.formatDateTime(new Date(), "yyyyMMdd_HHmm") }
+    function _feedbackColor(t, isErr) {
+        if (isErr || t.indexOf("✗") === 0) return "#FF9090"
+        if (t.indexOf("⚠") === 0)          return "#FFC060"
+        if (t.indexOf("✓") === 0)          return "#7CFFB0"
+        return "#C0C8D8"
+    }
+    function _relocText(rc) {
+        if (!rc || typeof rc !== "object") return qsTr("reloc: not checked")
+        if (rc.passed === true)  return qsTr("✓ reloc passed") + (typeof rc.accepted === "number" && typeof rc.total === "number"
+                                                                 ? " (" + rc.accepted + "/" + rc.total + ")" : "")
+        if (rc.passed === false) return qsTr("✗ reloc failed")
+        return qsTr("reloc: unknown format")
+    }
+
+    // ---- header ----------------------------------------------------------------
+    Rectangle {
+        id: header
+        anchors { left: parent.left; right: parent.right; top: parent.top }
+        height: ScreenTools.defaultFontPixelHeight * 2.6
+        color: "#121A26"
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: _pad
+            anchors.rightMargin: _pad
+            spacing: _pad
+
+            QGCButton {
+                text: qsTr("◀ Fly")
+                onClicked: if (mainWindow.allowViewSwitch()) mainWindow.showFlyView()
+            }
+            QGCLabel {
+                text: qsTr("Indoor")
+                font.pointSize: ScreenTools.mediumFontPointSize
+                font.bold: true
+            }
+            QGCLabel {
+                text: qsTr("rover · sensor recording only · no autonomous motion from this view")
+                color: "#8090A8"
+                font.pointSize: _small
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+            }
+            Rectangle {
+                visible: recorder.showChip
+                radius: implicitHeight * 0.3
+                implicitHeight: ScreenTools.defaultFontPixelHeight * 1.6
+                implicitWidth: recLbl.implicitWidth + _pad * 2
+                color: recorder.healthBad ? "#5A1414" : "#4A3008"
+                border.color: recorder.healthBad ? "#FF5050" : "#FFB040"
+                QGCLabel {
+                    id: recLbl
+                    anchors.centerIn: parent
+                    text: recorder.stopping ? qsTr("■ MAP STOPPING…") : recorder.recState === "recording" ? qsTr("● MAP REC") : qsTr("● MAP REC ?")
+                    font.bold: true
+                    font.pointSize: _small
+                }
+            }
+        }
+    }
+
+    // ---- left panel ------------------------------------------------------------
+    Rectangle {
+        id: leftPanel
+        anchors { left: parent.left; top: header.bottom; bottom: parent.bottom }
+        width: ScreenTools.defaultFontPixelWidth * 44
+        color: "#0F1520"
+        border.color: "#1E2A3C"
+
+        ColumnLayout {
+            id: tabs
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: _pad }
+            spacing: _pad * 0.6
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: _pad * 0.5
+                Repeater {
+                    model: [
+                        { key: "mapping", text: qsTr("Mapping"), enabled: true },
+                        { key: "maps",    text: qsTr("Maps"),    enabled: true },
+                        { key: "mission", text: qsTr("Mission"), enabled: false }
+                    ]
+                    delegate: QGCButton {
+                        Layout.fillWidth: true
+                        text: modelData.text
+                        enabled: modelData.enabled
+                        checkable: true
+                        checked: _root._section === modelData.key
+                        onClicked: {
+                            _root._section = modelData.key
+                            if (modelData.key === "maps") { recorder.listMaps(); recorder.refreshBuild(true) }
+                        }
+                    }
+                }
+            }
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: "#1E2A3C" }
+        }
+
+        Flickable {
+            anchors { left: parent.left; right: parent.right; top: tabs.bottom; bottom: parent.bottom; margins: _pad }
+            contentHeight: sections.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+
+            ColumnLayout {
+                id: sections
+                width: parent.width
+                spacing: _pad * 0.6
+
+                // ======== Mapping ========
+                ColumnLayout {
+                    visible: _root._section === "mapping"
+                    Layout.fillWidth: true
+                    spacing: _pad * 0.6
+
+                    QGCLabel {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: recorder.instruction
+                        color: recorder.died || (recorder.recState === "unknown" && recorder.maybeRecording) ? "#FF9090"
+                             : recorder.recState === "recording" ? (recorder.dead.length ? "#FFC060" : "#FFD080")
+                             : "#C0C8D8"
+                        font.pointSize: _small
+                        font.bold: recorder.recState !== "idle"
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        QGCLabel { text: qsTr("Label"); font.pointSize: _small }
+                        QGCTextField {
+                            id: labelField
+                            Layout.fillWidth: true
+                            enabled: recorder.canStart
+                            text: _root._defaultLabel()
+                            maximumLength: _root._maxLabel
+                            validator: RegularExpressionValidator { regularExpression: /[A-Za-z0-9][A-Za-z0-9_-]{0,39}/ }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        QGCButton {
+                            Layout.fillWidth: true
+                            text: qsTr("Start mapping")
+                            enabled: recorder.canStart && labelField.acceptableInput
+                            onClicked: QGroundControl.showMessageDialog(_root, qsTr("Start mapping recording"),
+                                qsTr("Start recording sensors for a mapping drive?\n\nThe rover will NOT move by itself. Drive it in Manual by RC:\n• slow speed, gentle arcs, no spins\n• cover each room, pass doorways slowly\n• finish where you started\n• about 15 minutes, ~1 GB per minute"),
+                                Dialog.Yes | Dialog.No, function() { recorder.start(labelField.text.trim()) })
+                        }
+                        QGCButton {
+                            Layout.fillWidth: true
+                            text: qsTr("Stop & save")
+                            enabled: recorder.canStop
+                            onClicked: QGroundControl.showMessageDialog(_root, qsTr("Stop mapping recording"),
+                                recorder.recState === "unknown"
+                                    ? qsTr("Recorder status is unknown. Send Stop anyway? (Safe: if nothing is recording, the rover says so.)")
+                                    : qsTr("Stop the recording and save it on the rover?"),
+                                Dialog.Yes | Dialog.No, function() { recorder.stop() })
+                        }
+                    }
+                    QGCButton {
+                        Layout.fillWidth: true
+                        text: qsTr("Check status")
+                        enabled: !recorder.busy
+                        onClicked: recorder.refresh(true)
+                    }
+
+                    GridLayout {
+                        visible: recorder.recState === "recording" || recorder.sizeGb >= 0 || recorder.freeGb >= 0
+                        Layout.fillWidth: true
+                        columns: 2
+                        columnSpacing: _pad
+                        rowSpacing: 2
+                        QGCLabel { text: qsTr("Elapsed"); font.pointSize: _small }
+                        QGCLabel {
+                            text: recorder.minutes >= 0 ? recorder.minutes.toFixed(1) + " min" : "—"
+                            color: recorder.minutes >= recorder.warnMinutes ? "#FFC060" : "white"
+                            font.pointSize: _small
+                        }
+                        QGCLabel { text: qsTr("Size"); font.pointSize: _small }
+                        QGCLabel { text: recorder.sizeGb >= 0 ? recorder.sizeGb.toFixed(1) + " GB" : "—"; font.pointSize: _small }
+                        QGCLabel { text: qsTr("Free on rover"); font.pointSize: _small }
+                        QGCLabel {
+                            text: recorder.freeGb >= 0 ? recorder.freeGb.toFixed(1) + " GB" : "—"
+                            color: (recorder.freeGb >= 0 && recorder.freeGb < recorder.lowFreeGb) ? "#FF8080" : "white"
+                            font.pointSize: _small
+                        }
+                        QGCLabel { text: qsTr("Folder"); font.pointSize: _small }
+                        QGCLabel { text: recorder.dir || "—"; font.pointSize: _small; elide: Text.ElideLeft; Layout.fillWidth: true }
+                    }
+
+                    QGCLabel {
+                        visible: recorder.recState === "recording"
+                                 && (recorder.minutes >= recorder.warnMinutes || (recorder.freeGb >= 0 && recorder.freeGb < recorder.lowFreeGb))
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: recorder.freeGb >= 0 && recorder.freeGb < recorder.lowFreeGb
+                              ? qsTr("Less than 5 GB free on the rover. Return to the start point and stop.")
+                              : qsTr("15 minutes reached. Return to the start point and stop.")
+                        color: "#FFC060"
+                        font.pointSize: _small
+                    }
+
+                    // Per-topic measured rates, only from fresh, valid status. Red = dead or no data.
+                    Repeater {
+                        model: recorder.recState === "recording" ? recorder.topicNames : []
+                        delegate: RowLayout {
+                            Layout.fillWidth: true
+                            property var  raw:  recorder.topics[modelData]
+                            property real rate: (typeof raw === "number") ? raw : 0
+                            property real exp:  Number(recorder.expected[modelData] || 0)
+                            // Shared rule with the Fly View mini window (recorder.topicState).
+                            property string st: recorder.topicState(modelData)
+                            property bool unmeasured: st === "unmeasured"
+                            property bool bad:  st === "dead"
+                            QGCLabel {
+                                Layout.fillWidth: true
+                                text: (unmeasured ? "· " : bad ? "✗ " : "✓ ") + modelData
+                                color: unmeasured ? "#8090A8" : bad ? "#FF8080" : "#7CFFB0"
+                                elide: Text.ElideMiddle
+                                font.pointSize: _small
+                            }
+                            QGCLabel {
+                                visible: bad && _root._hint(modelData).length > 0
+                                text: _root._hint(modelData)
+                                color: "#FFC060"
+                                font.pointSize: _small
+                            }
+                            QGCLabel {
+                                text: (unmeasured ? qsTr("not measured") : rate > 0 ? rate.toFixed(1) : qsTr("no data"))
+                                      + (exp > 0 ? " / " + exp.toFixed(0) + " Hz" : (rate > 0 ? " Hz" : ""))
+                                color: unmeasured ? "#8090A8" : bad ? "#FF8080" : "white"
+                                font.pointSize: _small
+                            }
+                        }
+                    }
+                }
+
+                // ======== Maps ========
+                ColumnLayout {
+                    visible: _root._section === "maps"
+                    Layout.fillWidth: true
+                    spacing: _pad * 0.6
+
+                    // ---- Build a map from a recording (companion R3) ----
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: buildCol.implicitHeight + _pad
+                        color: "#141C2A"
+                        radius: 4
+                        ColumnLayout {
+                            id: buildCol
+                            anchors { left: parent.left; right: parent.right; top: parent.top; margins: _pad * 0.5 }
+                            spacing: _pad * 0.4
+
+                            QGCLabel { text: qsTr("Build a map"); font.bold: true; font.pointSize: _small }
+
+                            // Running / last build
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                visible: (recorder.buildKnown && recorder.build && recorder.build.stage !== null) || recorder.buildMaybe
+                                spacing: 2
+                                QGCLabel {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    font.pointSize: _small
+                                    text: recorder.build ? _root._buildText(recorder.build) : ""
+                                    color: recorder.build ? _root._buildColor(recorder.build) : "white"
+                                }
+                                ProgressBar {
+                                    Layout.fillWidth: true
+                                    visible: recorder.building
+                                    from: 0; to: 1
+                                    value: recorder.build && typeof recorder.build.progress === "number" ? recorder.build.progress : 0
+                                    indeterminate: !(recorder.build && typeof recorder.build.progress === "number")
+                                }
+                                QGCLabel {
+                                    Layout.fillWidth: true
+                                    visible: recorder.buildMaybe && !recorder.building
+                                    wrapMode: Text.WordWrap
+                                    text: qsTr("Build status unknown: a build may be running. Checking…")
+                                    color: "#FFC060"
+                                    font.pointSize: _small
+                                }
+                                QGCButton {
+                                    Layout.fillWidth: true
+                                    visible: recorder.building || recorder.buildMaybe
+                                    enabled: !recorder.buildBusy
+                                    text: qsTr("Stop build")
+                                    onClicked: QGroundControl.showMessageDialog(_root, qsTr("Stop map build"),
+                                        qsTr("Stop the map build?\n\nDuring playback a PARTIAL map is saved. During start-up there is no usable map and the name stays taken."),
+                                        Dialog.Yes | Dialog.No, function() { recorder.stopBuild() })
+                                }
+                            }
+
+                            // New build
+                            GridLayout {
+                                Layout.fillWidth: true
+                                visible: !recorder.building && !recorder.buildMaybe
+                                columns: 2
+                                columnSpacing: _pad * 0.5
+                                rowSpacing: 2
+                                QGCLabel { text: qsTr("Recording"); font.pointSize: _small }
+                                QGCTextField {
+                                    id: bagField
+                                    Layout.fillWidth: true
+                                    text: _root._lastBag()
+                                    maximumLength: 80
+                                    validator: RegularExpressionValidator { regularExpression: /[A-Za-z0-9_-]{1,80}/ }
+                                }
+                                QGCLabel { text: qsTr("Map name"); font.pointSize: _small }
+                                QGCTextField {
+                                    id: mapNameField
+                                    Layout.fillWidth: true
+                                    text: _root._mapNameFor(bagField.text)
+                                    maximumLength: _root._maxLabel
+                                    validator: RegularExpressionValidator { regularExpression: /[A-Za-z0-9][A-Za-z0-9_-]{0,39}/ }
+                                }
+                            }
+                            QGCButton {
+                                Layout.fillWidth: true
+                                visible: !recorder.building && !recorder.buildMaybe
+                                text: qsTr("Build map")
+                                enabled: recorder.canMapOps && !recorder.buildBusy && !recorder.mapLoading &&
+                                         bagField.acceptableInput && mapNameField.acceptableInput
+                                onClicked: QGroundControl.showMessageDialog(_root, qsTr("Build map"),
+                                    qsTr("Build map \"%1\" from recording\n%2?\n\nThe build runs on the rover (about 3.3 × the drive time). Recording is not possible while it runs.")
+                                        .arg(mapNameField.text).arg(bagField.text),
+                                    Dialog.Yes | Dialog.No, function() { recorder.startBuild(bagField.text, mapNameField.text) })
+                            }
+                            QGCLabel {
+                                Layout.fillWidth: true
+                                visible: !recorder.building && !recorder.buildMaybe && !recorder.canMapOps
+                                wrapMode: Text.WordWrap
+                                text: qsTr("Needs a fresh \"Ready\" status and no recording (press Check status).")
+                                color: "#8090A8"
+                                font.pointSize: _small
+                            }
+                        }
+                    }
+
+                    // ---- Saved maps ----
+                    RowLayout {
+                        Layout.fillWidth: true
+                        QGCLabel {
+                            Layout.fillWidth: true
+                            text: recorder.mapsLoading ? qsTr("Loading maps…")
+                                : recorder.mapsStale   ? qsTr("⚠ List may be out of date")
+                                : recorder.mapsTimeMs > 0 ? qsTr("Saved maps on the rover")
+                                : qsTr("No list loaded yet")
+                            color: recorder.mapsStale ? "#FFC060" : "#C0C8D8"
+                            font.pointSize: _small
+                        }
+                        QGCButton {
+                            text: qsTr("Refresh")
+                            enabled: !recorder.mapsLoading
+                            onClicked: recorder.listMaps()
+                        }
+                    }
+                    QGCCheckBox {
+                        text: qsTr("Show all maps (older experiments too)")
+                        checked: recorder.mapsAll
+                        onClicked: recorder.listMaps(checked)
+                    }
+                    Repeater {
+                        model: recorder.maps.filter(function(m) { return recorder.mapsAll || m.nodes !== 0 })
+                        delegate: Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: mapRow.implicitHeight + _pad
+                            color: recorder.mapView && recorder.mapView.name === modelData.name ? "#1C2A40" : "#141C2A"
+                            radius: 4
+                            RowLayout {
+                                id: mapRow
+                                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: _pad * 0.5 }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 0
+                                    QGCLabel { text: modelData.name; font.bold: true; font.pointSize: _small; elide: Text.ElideRight; Layout.fillWidth: true }
+                                    QGCLabel {
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                        // Never present a map as usable for localisation until reloc_check passed.
+                                        text: (typeof modelData.size_mb === "number" ? modelData.size_mb.toFixed(0) + " MB · " : "")
+                                              + (typeof modelData.nodes === "number" ? (modelData.nodes === 0 ? qsTr("EMPTY · ") : modelData.nodes + qsTr(" nodes · ")) : "")
+                                              + (modelData.modified_utc ? String(modelData.modified_utc).substring(0, 10) + " · " : "")
+                                              + _root._relocText(modelData.reloc_check)
+                                        color: modelData.nodes === 0 ? "#FF8080"
+                                             : modelData.reloc_check && modelData.reloc_check.passed === true ? "#7CFFB0" : "#8090A8"
+                                        font.pointSize: _small
+                                    }
+                                }
+                                QGCButton {
+                                    text: recorder.mapLoading && recorder.mapLoadingName === modelData.name ? qsTr("…") : qsTr("View")
+                                    // map-get is refused during a build; not during a recording either (keeps Stop fast).
+                                    // Only on a fresh confirmed idle, no build (Codex R2-1); Start is blocked while it runs.
+                                    enabled: !recorder.mapLoading && !recorder.building && !recorder.buildMaybe &&
+                                             modelData.nodes !== 0 && recorder.canMapOps
+                                    onClicked: { recorder.viewMap(modelData.name); _root._canvasMode = "map" }
+                                }
+                            }
+                        }
+                    }
+                    QGCLabel {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        visible: !recorder.mapsLoading && recorder.mapsTimeMs > 0 && recorder.maps.length === 0
+                        text: qsTr("No saved maps on the rover.")
+                        font.pointSize: _small
+                    }
+                }
+
+                // ======== Mission (later) ========
+                QGCLabel {
+                    visible: _root._section === "mission"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: qsTr("Indoor missions come later, after a map passes the relocalisation check and the goal interface is approved.")
+                    font.pointSize: _small
+                }
+
+                // Transient command feedback (separate from the persistent instruction).
+                QGCLabel {
+                    visible: recorder.feedback.length > 0
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: recorder.feedback
+                    color: _root._feedbackColor(recorder.feedback, recorder.feedbackError)
+                    font.pointSize: _small
+                }
+            }
+        }
+    }
+
+    // ---- centre: Live lidar / Saved map ------------------------------------------
+    Item {
+        id: canvasArea
+        anchors { left: leftPanel.right; right: parent.right; top: header.bottom; bottom: parent.bottom }
+        clip: true
+
+        PXLABSLiveCanvas {
+            anchors.fill: parent
+            visible: _root._canvasMode === "live"
+            live: _root.live
+            pxPerM: _root._livePxPerM
+        }
+
+        // Saved map (nav2_map_server PNG: top row = max y, origin = bottom-left pixel)
+        Rectangle {
+            anchors.fill: parent
+            visible: _root._canvasMode === "map"
+            color: "#0B0F16"
+            Flickable {
+                id: mapFlick
+                anchors.fill: parent
+                clip: true
+                contentWidth:  Math.max(width,  mapImg.width)
+                contentHeight: Math.max(height, mapImg.height)
+                Image {
+                    id: mapImg
+                    readonly property var mv: recorder.mapView
+                    source: mv ? mv.url : ""
+                    smooth: false
+                    cache: false
+                    width:  mv ? mv.width  * _root._mapScale : 0
+                    height: mv ? mv.height * _root._mapScale : 0
+                    x: Math.max(0, (mapFlick.width - width) / 2)
+                    y: Math.max(0, (mapFlick.height - height) / 2)
+                    // map frame origin (0,0)
+                    Rectangle {
+                        readonly property var mv: recorder.mapView
+                        visible: mv !== null
+                        width: 10; height: 10; radius: 5
+                        color: "transparent"; border.color: "#3A8DFF"; border.width: 2
+                        x: mv ? (-mv.origin[0] / mv.resolution) * _root._mapScale - 5 : 0
+                        y: mv ? (mv.height - (-mv.origin[1] / mv.resolution)) * _root._mapScale - 5 : 0
+                    }
+                }
+            }
+            QGCLabel {
+                anchors.centerIn: parent
+                visible: !recorder.mapView
+                horizontalAlignment: Text.AlignHCenter
+                text: recorder.mapLoading ? qsTr("Fetching map…") : qsTr("No saved map selected.\nMaps → View.")
+                color: "#4A5A72"
+            }
+        }
+
+        // Live placeholder when not streaming
+        QGCLabel {
+            anchors.centerIn: parent
+            visible: _root._canvasMode === "live" && !(_root.live && _root.live.fresh)
+            horizontalAlignment: Text.AlignHCenter
+            text: !_root.liveOn ? qsTr("Live lidar is off.\nTurn it on with \"Live\" above.")
+                : _root.live && _root.live.error.length ? qsTr("Live lidar: no data\n") + _root.live.error
+                : qsTr("Live lidar: connecting…")
+            color: "#5A6A82"
+        }
+
+        // Top bar: mode + zoom + info
+        Rectangle {
+            anchors { left: parent.left; right: parent.right; top: parent.top }
+            height: topRow.implicitHeight + _pad
+            color: Qt.rgba(0.07, 0.10, 0.15, 0.85)
+            RowLayout {
+                id: topRow
+                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: _pad * 0.5 }
+                spacing: _pad * 0.5
+                QGCButton {
+                    text: qsTr("Live")
+                    checkable: true
+                    checked: _root._canvasMode === "live"
+                    onClicked: _root._canvasMode = "live"
+                }
+                QGCButton {
+                    text: recorder.mapView ? qsTr("Map: %1").arg(recorder.mapView.name) : qsTr("Saved map")
+                    checkable: true
+                    checked: _root._canvasMode === "map"
+                    onClicked: _root._canvasMode = "map"
+                }
+                QGCCheckBox {
+                    visible: _root._canvasMode === "live"
+                    text: qsTr("Live lidar on")
+                    checked: _root.liveOn
+                    onClicked: _root.liveOn = checked
+                }
+                QGCButton {
+                    visible: _root._canvasMode === "live"
+                    text: qsTr("Clear path")
+                    onClicked: if (_root.live) _root.live.clearPath()
+                }
+                Item { Layout.fillWidth: true }
+                QGCLabel {
+                    font.pointSize: _small
+                    color: "#8090A8"
+                    text: _root._canvasMode === "live"
+                          ? (_root.live && _root.live.fresh ? qsTr("odom (drifts) · %1 pts").arg(_root.live.scan.length) : "")
+                          : (recorder.mapView ? qsTr("%1 × %2 m · %3 m/cell").arg((recorder.mapView.width * recorder.mapView.resolution).toFixed(1))
+                                                  .arg((recorder.mapView.height * recorder.mapView.resolution).toFixed(1)).arg(recorder.mapView.resolution) : "")
+                }
+                QGCButton { text: "−"; onClicked: _root._zoom(1 / 1.4) }
+                QGCButton { text: "+"; onClicked: _root._zoom(1.4) }
+            }
+        }
+    }
+}

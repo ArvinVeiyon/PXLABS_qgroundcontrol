@@ -1,0 +1,4 @@
+module QGroundControl.PXLABS
+singleton Pxlabs 1.0 Pxlabs.qml
+FakeRequest 1.0 FakeRequest.qml
+FakeStream 1.0 FakeStream.qml

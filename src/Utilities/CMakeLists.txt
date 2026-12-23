@@ -13,6 +13,8 @@ target_sources(${CMAKE_PROJECT_NAME}
         PXLABSCommandRunner.h
         PXLABSLinkMonitor.cc
         PXLABSLinkMonitor.h
+        PXLABSStream.cc
+        PXLABSStream.h
         AppMessages.cc
         AppMessages.h
         DataRateTracker.cc

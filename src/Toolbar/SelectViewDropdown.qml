@@ -44,6 +44,21 @@ ToolIndicatorPage {
                 }
             }
 
+            // PXLABS: Indoor view (rover mapping, maps; indoor missions later)
+            SubMenuButton {
+                objectName: "toolbar_viewIndoor"
+                implicitHeight: root._toolButtonHeight
+                Layout.fillWidth: true
+                text: qsTr("Indoor")
+                imageResource: "/qmlimages/MapAddMission.svg"
+                onClicked: {
+                    if (mainWindow.allowViewSwitch()) {
+                        mainWindow.closeIndicatorDrawer()
+                        mainWindow.showIndoorView()
+                    }
+                }
+            }
+
             SubMenuButton {
                 objectName: "toolbar_viewAnalyze"
                 implicitHeight: root._toolButtonHeight

@@ -142,17 +142,27 @@ ApplicationWindow {
     function showPlanView() {
         flyView.visible = false
         planView.visible = true
+        indoorView.visible = false
         toolDrawer.visible = false
     }
 
     function showFlyView() {
         flyView.visible = true
         planView.visible = false
+        indoorView.visible = false
+        toolDrawer.visible = false
+    }
+
+    // PXLABS: Indoor view (mapping, maps, later indoor missions)
+    function showIndoorView() {
+        flyView.visible = false
+        planView.visible = false
+        indoorView.visible = true
         toolDrawer.visible = false
     }
 
     function showTool(toolTitle, toolSource, toolIcon) {
-        toolDrawer.backIcon     = flyView.visible ? "/qmlimages/PaperPlane.svg" : "/qmlimages/Plan.svg"
+        toolDrawer.backIcon     = (flyView.visible || indoorView.visible) ? "/qmlimages/PaperPlane.svg" : "/qmlimages/Plan.svg"
         toolDrawer.toolTitle    = toolTitle
         toolDrawer.toolSource   = toolSource
         toolDrawer.toolIcon     = toolIcon
@@ -407,6 +417,32 @@ ApplicationWindow {
         objectName:     "mainView_plan"
         anchors.fill:   parent
         visible:        false
+    }
+
+    // PXLABS: shared mapping recorder state (Indoor view + Fly toolbar chip)
+    property alias mappingRecorder: _mappingRecorder
+    PXLABSMappingRecorder {
+        id: _mappingRecorder
+    }
+
+    // PXLABS: live lidar stream (display only). Runs while the Indoor live view
+    // is shown, or while recording with the Fly View mini window open.
+    property alias mappingLive: _mappingLive
+    PXLABSMapLive {
+        id: _mappingLive
+        wanted: (indoorView.visible && indoorView.liveOn && indoorView._canvasMode === "live") ||
+                (flyView.visible && _mappingRecorder.hudOpen && _mappingRecorder.hudLidar &&
+                 (_mappingRecorder.recState === "recording" ||
+                  (_mappingRecorder.recState === "unknown" && _mappingRecorder.maybeRecording)))
+    }
+
+    PXLABSIndoorView {
+        id:             indoorView
+        objectName:     "mainView_indoor"
+        anchors.fill:   parent
+        visible:        false
+        recorder:       _mappingRecorder
+        live:           _mappingLive
     }
 
     footer: LogReplayStatusBar {

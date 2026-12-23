@@ -1,0 +1,170 @@
+"""Offline tests for the mapping CLI actions. SSH and keyring are mocked."""
+import importlib.util, sys, unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[3]
+spec = importlib.util.spec_from_file_location("cli", ROOT / "tools/pxlabs_cli.py")
+cli = importlib.util.module_from_spec(spec)
+with patch.dict(sys.modules, keyring=Mock(), paramiko=Mock()):
+    spec.loader.exec_module(cli)
+
+
+def run(argv, ssh_result=(True, '{"ok":true}', "", 0)):
+    calls = []
+    def fake_ssh(host, port, user, pw, cmd, **kw):
+        calls.append(cmd)
+        return ssh_result
+    with patch.object(sys, "argv", ["cli", *argv]), \
+         patch.object(cli, "ssh_exec", side_effect=fake_ssh), \
+         patch.object(cli, "get_password", return_value="pw"), \
+         patch.object(cli, "load_config", return_value=cli._default_config()), \
+         patch.object(cli, "pick_companion_host", return_value=("127.0.0.1", "2222")):
+        rc = cli.main()
+    return rc, calls
+
+
+class Mapping(unittest.TestCase):
+    def test_start_quotes_label(self):
+        rc, calls = run(["companion", "map-record-start", "--label=house_v6"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, ["/home/roz/bin/rover-map record-start house_v6"])
+
+    def test_bad_labels_rejected_before_ssh(self):
+        for bad in ["", "a b", "x;reboot", "$(id)", "-rf", "a" * 41, "../x", "abc\n", "_x"]:
+            rc, calls = run(["companion", "map-record-start", "--label=" + bad])
+            self.assertEqual(rc, 2, bad)
+            self.assertEqual(calls, [], bad)
+
+    def test_status_stop_list(self):
+        for action, remote in [("map-record-status", "record-status"), ("map-record-stop", "record-stop"), ("map-list", "list")]:
+            rc, calls = run(["companion", action])
+            self.assertEqual((rc, calls), (0, ["/home/roz/bin/rover-map " + remote]))
+
+    def test_label_40_ok_41_rejected(self):
+        rc, calls = run(["companion", "map-record-start", "--label=" + "a" * 40])
+        self.assertEqual((rc, len(calls)), (0, 1))
+        rc, calls = run(["companion", "map-record-start", "--label=" + "a" * 41])
+        self.assertEqual((rc, calls), (2, []))
+
+    def test_remote_exit_codes_pass_through(self):
+        for code, out in [(1, '{"ok":false,"error":"already recording"}'),
+                          (2, ""), (3, '{"ok":false,"error":"ROZ-NAV2 unreachable"}')]:
+            with patch("sys.stdout"), patch("sys.stderr"):
+                rc, _ = run(["companion", "map-record-status"], (False, out, "", code))
+            self.assertEqual(rc, code)
+
+    def test_died_status_exit0_prints_json(self):
+        died = '{"ok":false,"recording":false,"died":true,"size_gb":2.0}'
+        with patch("builtins.print") as pr:
+            rc, _ = run(["companion", "map-record-status"], (True, died, "", 0))
+        self.assertEqual(rc, 0)
+        self.assertIn(died, [c.args[0] for c in pr.call_args_list])
+
+    def test_ssh_failure_is_exit4_unknown(self):
+        with patch("sys.stderr") as err:
+            rc, _ = run(["companion", "map-record-stop"], (False, "", "SSH error: timed out", 1))
+        self.assertEqual(rc, 4)
+        self.assertIn("OUTCOME UNKNOWN", "".join(c.args[0] for c in err.write.call_args_list))
+
+    def test_deadline_passed_per_action(self):
+        seen = {}
+        def fake_ssh(host, port, user, pw, cmd, **kw):
+            seen[cmd.split()[1]] = kw.get("until")
+            return (True, "{}", "", 0)
+        for action in ["map-record-status", "map-list", "map-record-stop"]:
+            with patch.object(sys, "argv", ["cli", "companion", action]), \
+                 patch.object(cli, "ssh_exec", side_effect=fake_ssh), \
+                 patch.object(cli, "get_password", return_value="pw"), \
+                 patch.object(cli, "load_config", return_value=cli._default_config()), \
+                 patch.object(cli, "pick_companion_host", return_value=("127.0.0.1", "2222")), \
+                 patch.object(cli.time, "monotonic", return_value=1000.0), patch("builtins.print"):
+                cli.main()
+        self.assertEqual(seen, {"record-status": 1020.0, "list": 1030.0, "record-stop": 1075.0})
+
+    def test_status_fast_flag(self):
+        rc, calls = run(["companion", "map-record-status", "--fast"])
+        self.assertEqual((rc, calls), (0, ["/home/roz/bin/rover-map record-status --fast"]))
+
+    def test_build_start_validates_and_quotes(self):
+        rc, calls = run(["companion", "map-build-start", "--bag=20261223_102407_map_x", "--map-name=map_x"])
+        self.assertEqual((rc, calls), (0, ["/home/roz/bin/rover-map build-start 20261223_102407_map_x map_x"]))
+        for bag, name in [("../etc", "m"), ("a b", "m"), ("ok", "_bad"), ("ok", "a" * 41), ("", "m")]:
+            with patch("sys.stderr"):
+                rc, calls = run(["companion", "map-build-start", "--bag=" + bag, "--map-name=" + name])
+            self.assertEqual((rc, calls), (2, []), (bag, name))
+
+    def test_build_status_stop_and_list_all(self):
+        for argv, remote in [(["map-build-status"], "build-status"), (["map-build-stop"], "build-stop"),
+                             (["map-list", "--all"], "list --all")]:
+            rc, calls = run(["companion", *argv])
+            self.assertEqual((rc, calls), (0, ["/home/roz/bin/rover-map " + remote]))
+
+    def test_map_get_checks_sha_and_paths(self):
+        import hashlib, json as _j, tempfile
+        tmp = Path(tempfile.mkdtemp())
+        png_bytes = b"PNGDATA"
+        good = hashlib.sha256(png_bytes).hexdigest()
+        reply = _j.dumps({"ok": True, "png": "/r/m.png", "yaml": "/r/m.yaml", "sha256": good,
+                          "width": 2, "height": 2, "resolution": 0.05, "origin": [0, 0, 0]})
+        def fake_get(h, p, u, pw, remote, local):
+            Path(local).write_bytes(png_bytes if remote.endswith(".png") else b"yaml")
+            return True
+        with patch.object(cli, "_map_cache_dir", return_value=tmp), \
+             patch.object(cli, "sftp_get", side_effect=fake_get), patch("builtins.print") as pr:
+            rc, calls = run(["companion", "map-get", "--name=m"], (True, reply, "", 0))
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, ["/home/roz/bin/rover-map map-get m"])
+        out = _j.loads([c.args[0] for c in pr.call_args_list if str(c.args[0]).startswith("{")][-1])
+        self.assertTrue(out["local_png"].endswith("m.png"))
+        # checksum mismatch -> exit 1 and the file is removed
+        bad = reply.replace(good, "0" * 64)
+        with patch.object(cli, "_map_cache_dir", return_value=tmp), \
+             patch.object(cli, "sftp_get", side_effect=fake_get), patch("builtins.print"):
+            rc, _ = run(["companion", "map-get", "--name=m"], (True, bad, "", 0))
+        self.assertEqual(rc, 1)
+        self.assertFalse((tmp / ("0" * 64) / "m.png").exists())
+
+    def test_map_get_interrupted_yaml_leaves_no_file(self):
+        import hashlib, json as _j, tempfile
+        tmp = Path(tempfile.mkdtemp())
+        png_bytes = b"PNG2"
+        good = hashlib.sha256(png_bytes).hexdigest()
+        reply = _j.dumps({"ok": True, "png": "/r/m.png", "yaml": "/r/m.yaml", "sha256": good,
+                          "width": 2, "height": 2, "resolution": 0.05, "origin": [0, 0, 0]})
+        def flaky(h, p, u, pw, remote, local):
+            Path(local).write_bytes(png_bytes if remote.endswith(".png") else b"partial")
+            return remote.endswith(".png")          # YAML transfer "fails" after a partial write
+        with patch.object(cli, "_map_cache_dir", return_value=tmp), \
+             patch.object(cli, "sftp_get", side_effect=flaky), patch("builtins.print"):
+            rc, _ = run(["companion", "map-get", "--name=m"], (True, reply, "", 0))
+        self.assertEqual(rc, 4)
+        d = tmp / good
+        self.assertTrue((d / "m.png").exists())
+        self.assertFalse((d / "m.yaml").exists())
+        self.assertFalse(any(x.name.endswith(".part") for x in d.iterdir()))
+
+    def test_map_get_bad_name_rejected(self):
+        with patch("sys.stderr"):
+            rc, calls = run(["companion", "map-get", "--name=../x"])
+        self.assertEqual((rc, calls), (2, []))
+
+    def test_map_live_uses_stream(self):
+        seen = []
+        with patch.object(sys, "argv", ["cli", "companion", "map-live"]), \
+             patch.object(cli, "ssh_stream_lines", side_effect=lambda *a: seen.append(a[-1]) or 0), \
+             patch.object(cli, "get_password", return_value="pw"), \
+             patch.object(cli, "load_config", return_value=cli._default_config()), \
+             patch.object(cli, "pick_companion_host", return_value=("127.0.0.1", "2222")):
+            rc = cli.main()
+        self.assertEqual((rc, seen), (0, ["/home/roz/bin/rover-map live"]))
+
+    def test_missing_wrapper_is_explained(self):
+        with patch("sys.stderr") as err:
+            rc, _ = run(["companion", "map-list"], (False, "", "bash: /home/roz/bin/rover-map: No such file or directory", 127))
+        self.assertEqual(rc, 127)
+        self.assertIn("not found on the companion", "".join(c.args[0] for c in err.write.call_args_list))
+
+
+if __name__ == "__main__":
+    unittest.main()

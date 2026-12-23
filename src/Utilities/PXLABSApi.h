@@ -20,6 +20,7 @@
 #include <QVariantMap>
 
 #include "PXLABSCommandBus.h"
+#include "PXLABSStream.h"
 
 // ---------------------------------------------------------------------------
 // PXLABSNode — commands common to every node (companion and relay).
@@ -182,6 +183,63 @@ public:
         }
         return _run(args);
     }
+
+    // Mapping drive recording (companion wrapper around ROZ-NAV2 field_record.sh).
+    // Each returns one JSON line on stdout. Recording is sensor-only: no motion.
+    Q_INVOKABLE PXLABSRequest* mapRecordStart(const QString& label)
+    {
+        // "--label=" form: a label can never be parsed as another option.
+        return _run({_name, QStringLiteral("map-record-start"), QStringLiteral("--label=") + label});
+    }
+    // fast = no topic-rate measurement (companion R1, ~0.5 s); full call takes ~7-8 s while recording.
+    Q_INVOKABLE PXLABSRequest* mapRecordStatus(bool background = true, bool fast = false)
+    {
+        QStringList args{_name, QStringLiteral("map-record-status")};
+        if (fast) {
+            args << QStringLiteral("--fast");
+        }
+        return _run(args, background ? PXLABSRequest::Background : PXLABSRequest::Interactive);
+    }
+    Q_INVOKABLE PXLABSRequest* mapRecordStop() { return _run({_name, QStringLiteral("map-record-stop")}); }
+    // all = every .db on ROZ-NAV2 (default: only maps made through G-Control).
+    Q_INVOKABLE PXLABSRequest* mapList(bool all = false)
+    {
+        QStringList args{_name, QStringLiteral("map-list")};
+        if (all) {
+            args << QStringLiteral("--all");
+        }
+        return _run(args);
+    }
+
+    // Offline map build job on ROZ-NAV2 (companion R3). bag = folder name under
+    // ~/rover_data/field, mapName follows the label rule. "--opt=value" forms so a
+    // value can never be parsed as another option.
+    Q_INVOKABLE PXLABSRequest* mapBuildStart(const QString& bag, const QString& mapName)
+    {
+        return _run({_name, QStringLiteral("map-build-start"),
+                     QStringLiteral("--bag=") + bag, QStringLiteral("--map-name=") + mapName});
+    }
+    Q_INVOKABLE PXLABSRequest* mapBuildStatus(bool background = true)
+    {
+        return _run({_name, QStringLiteral("map-build-status")},
+                    background ? PXLABSRequest::Background : PXLABSRequest::Interactive);
+    }
+    Q_INVOKABLE PXLABSRequest* mapBuildStop() { return _run({_name, QStringLiteral("map-build-stop")}); }
+
+    // Export a saved map (PNG + YAML) and fetch it to this PC (companion R4).
+    // Prints one JSON line with local file paths; the PNG sha256 is verified.
+    // Runs in its OWN process (not the command queue): a cold export can take
+    // minutes and must never delay a mapping Stop (Codex R3-4).
+    Q_INVOKABLE PXLABSStream* mapGet(const QString& name);
+
+    // Live lidar + odom pose, NDJSON ~5 Hz (companion R2). Display only. Runs in
+    // its own process, NOT on the command queue. Call stop() when done.
+    Q_INVOKABLE PXLABSStream* mapLive();
+
+private:
+    PXLABSStream* _spawn(QStringList args);
+
+public:
 
     Q_INVOKABLE PXLABSRequest* cameraQuery(const QString& device)
     {

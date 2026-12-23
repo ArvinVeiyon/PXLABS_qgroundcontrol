@@ -5,6 +5,7 @@
 #include <QSet>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QQmlEngine>
 
 // ---------------------------------------------------------------------------
 
@@ -82,4 +83,30 @@ PXLABSRequest* PXLABSCompanionNode::switchCamera(const QString& which, bool swap
         args << QStringLiteral("--swap");
     }
     return _run(args);
+}
+
+// ---------------------------------------------------------------------------
+
+PXLABSStream* PXLABSCompanionNode::mapLive()
+{
+    return _spawn({_name, QStringLiteral("map-live")});
+}
+
+PXLABSStream* PXLABSCompanionNode::mapGet(const QString& name)
+{
+    return _spawn({_name, QStringLiteral("map-get"), QStringLiteral("--name=") + name});
+}
+
+// A pxlabs_cli process outside the command queue (display / read-only jobs only).
+PXLABSStream* PXLABSCompanionNode::_spawn(QStringList args)
+{
+    const QString cli = _bus->cliPath();
+    QString program = cli;
+    if (!cli.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive)) {
+        args.prepend(cli);
+        program = _bus->pythonPath();
+    }
+    auto* stream = new PXLABSStream(program, args, this);
+    QQmlEngine::setObjectOwnership(stream, QQmlEngine::CppOwnership);
+    return stream;
 }

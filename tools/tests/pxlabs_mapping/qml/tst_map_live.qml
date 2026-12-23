@@ -1,0 +1,136 @@
+// Tests for PXLABSMapLive (companion R2 NDJSON parsing and lifecycle).
+import QtQuick
+import QtTest
+import QGroundControl.PXLABS
+
+TestCase {
+    id: tc
+    name: "MapLive"
+    when: windowShown
+    property var live: null
+
+    function init() {
+        Pxlabs.reset()
+        const c = Qt.createComponent("PXLABSMapLive.qml")
+        verify(c.status === Component.Ready, c.errorString())
+        live = c.createObject(tc, { _restartMs: 50 })
+    }
+    function cleanup() { if (live) live.destroy(); live = null }
+
+    // 4 beams (uint16 LE mm): 1000, 0, 2000, 30000 -> 0 and > range_max dropped
+    function b64(vals) {
+        const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        const by = []
+        for (let i = 0; i < vals.length; ++i) by.push(vals[i] & 255, vals[i] >> 8)
+        let out = ""
+        for (let i = 0; i < by.length; i += 3) {
+            const n = (by[i] << 16) | ((by[i + 1] || 0) << 8) | (by[i + 2] || 0)
+            out += A[(n >> 18) & 63] + A[(n >> 12) & 63]
+            out += i + 1 < by.length ? A[(n >> 6) & 63] : "="
+            out += i + 2 < by.length ? A[n & 63] : "="
+        }
+        return out
+    }
+    function test_decoder_matches_real_line() {
+        // first 8 beams of a real companion line: "AAAAAAAA1gDWANYA1wDZANoA"
+        compare(live._decode("AAAAAAAA1gDWANYA1wDZANoA", 9), [0, 0, 0, 214, 214, 214, 215, 217, 218])   // checked with Python struct
+    }
+    function lineWith(pose, n) {
+        return JSON.stringify({ t: 1, pose: pose, rec: true,
+            scan: { angle_min: 0, angle_inc: Math.PI / 2, range_max: 25, n: n, r_mm_b64: b64([1000, 0, 2000, 30000]) } })
+    }
+
+    function test_starts_and_stops_with_wanted() {
+        live.wanted = true
+        compare(Pxlabs.streams.length, 1)
+        verify(live.active)
+        live.wanted = false
+        verify(Pxlabs.streams[0].stopped)
+        verify(!live.active)
+    }
+    function test_parses_scan_and_pose() {
+        live.wanted = true
+        Pxlabs.streams[0].line(lineWith({ x: 1, y: 2, yaw: 0.5, frame: "odom" }, 4))
+        compare(live.scan.length, 2)
+        compare(live.scan[0].r, 1.0)
+        compare(live.scan[1].r, 2.0)
+        fuzzyCompare(live.scan[1].a, Math.PI, 1e-6)
+        compare(live.pose.x, 1)
+        verify(live.fresh)
+        verify(live.rec)
+    }
+    function test_n_mismatch_rejected() {      // was test_n_limits_beams; R4-5 makes it invalid
+        live.wanted = true
+        Pxlabs.streams[0].line(lineWith(null, 1))
+        compare(live.scan.length, 0)
+        verify(!live.fresh)
+        compare(live.pose, null)
+    }
+    function test_path_thinned() {
+        live.wanted = true
+        const st = Pxlabs.streams[0]
+        st.line(lineWith({ x: 0, y: 0, yaw: 0 }, 4))
+        st.line(lineWith({ x: 0.01, y: 0, yaw: 0 }, 4))
+        st.line(lineWith({ x: 0.2, y: 0, yaw: 0 }, 4))
+        compare(live.path.length, 2)
+    }
+    function test_bad_line_ignored_error_line_shown() {
+        live.wanted = true
+        const st = Pxlabs.streams[0]
+        st.line("not json")
+        compare(live.lines, 0)
+        st.line('{"ok":false,"error":"ROZ-NAV2 unreachable"}')
+        compare(live.error, "ROZ-NAV2 unreachable")
+    }
+    function test_restarts_after_drop_while_wanted() {
+        live.wanted = true
+        Pxlabs.streams[0].end(3, "Stream ended (exit 3).")
+        verify(!live.active)
+        tryVerify(function() { return Pxlabs.streams.length === 2 }, 1000)
+        verify(live.active)
+    }
+    function test_no_restart_after_not_wanted() {
+        live.wanted = true
+        live.wanted = false
+        wait(150)
+        compare(Pxlabs.streams.length, 1)
+    }
+
+    function test_R2_4_null_frames_do_not_refresh() {
+        live.wanted = true
+        Pxlabs.streams[0].line('{"t":1,"pose":null,"scan":null,"rec":false}')
+        compare(live.lastMs, 0)
+        verify(!live.fresh)
+    }
+    function test_R2_4_scan_without_pose() {
+        live.wanted = true
+        Pxlabs.streams[0].line(lineWith(null, 4))
+        verify(live.fresh)
+        verify(!live.poseFresh)
+    }
+    function test_R2_4_drop_clears_picture() {
+        live.wanted = true
+        Pxlabs.streams[0].line(lineWith({ x: 0, y: 0, yaw: 0 }, 4))
+        Pxlabs.streams[0].end(4, "lost")
+        compare(live.scan.length, 0)
+        compare(live.pose, null)
+    }
+
+    function test_R3_6_truncated_scan_not_fresh() {
+        live.wanted = true
+        Pxlabs.streams[0].line(JSON.stringify({ t: 1, pose: null, rec: false,
+            scan: { angle_min: 0, angle_inc: 0.1, range_max: 25, n: 252, r_mm_b64: b64([1000, 2000]) } }))
+        compare(live.lastMs, 0)
+        verify(!live.fresh)
+        Pxlabs.streams[0].line(JSON.stringify({ t: 1, pose: null, rec: false,
+            scan: { angle_min: 0, angle_inc: 0.1, range_max: 25, n: 3, r_mm_b64: "" } }))
+        compare(live.lastMs, 0)
+    }
+
+    function test_R4_5_oversized_scan_not_fresh() {
+        live.wanted = true
+        Pxlabs.streams[0].line(JSON.stringify({ t: 1, pose: null, rec: false,
+            scan: { angle_min: 0, angle_inc: 0.1, range_max: 25, n: 1, r_mm_b64: b64([1000, 2000]) } }))
+        compare(live.lastMs, 0)
+    }
+}

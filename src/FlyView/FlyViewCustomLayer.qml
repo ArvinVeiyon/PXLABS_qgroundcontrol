@@ -935,6 +935,15 @@ Item {
         }
     }
 
+    // PXLABS: mapping mini window (drive with FPV video, see the recording)
+    PXLABSMappingHud {
+        z:        6
+        recorder: mainWindow.mappingRecorder
+        live:     mainWindow.mappingLive
+        maxX:     _root.width
+        maxY:     _root.height
+    }
+
     // -----------------------------------------------------------------------
     Component.onCompleted: {
         Qt.callLater(function() {
