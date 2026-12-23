@@ -28,6 +28,7 @@ Item {
     property var   recorder:  null         // PXLABSMappingRecorder (MainWindow)
     property var   live:      null         // PXLABSMapLive (MainWindow)
     property var   places:    null         // PXLABSPlaces (MainWindow): shown here, edited in Indoor
+    property var   missions:  null         // PXLABSMissions (MainWindow): selected route shown here
     property Item  mapItem:   null         // FlyViewMap, the area we cover
     property bool  pipMode:   false        // map shown small (picture-in-picture)
     property real  topInset:  0            // toolbar height when the map is full window
@@ -45,7 +46,7 @@ Item {
     // Any category change restarts the 5 s window at once, even between ticks (R10B).
     on_GpsLockChanged: {
         const cat = _gpsLock >= 3 ? 1 : 0
-        if (_vehicle && cat !== _cat) { _cat = cat; _catSinceMs = Date.now() }
+        if (_vehicle && _vehicle.groundRover === true && cat !== _cat) { _cat = cat; _catSinceMs = Date.now() }
     }
 
     function cycleMode() {
@@ -55,13 +56,16 @@ Item {
     function _modeText() {
         if (mode === "indoor")  return qsTr("Map: Indoor")
         if (mode === "outdoor") return qsTr("Map: Outdoor")
+        if (_vehicle && _vehicle.groundRover !== true) return qsTr("Map: Auto · Outdoor (not a rover)")
         return _autoIndoor ? qsTr("Map: Auto · Indoor (no GPS fix)") : qsTr("Map: Auto · Outdoor")
     }
 
     Timer {
         interval: 500; repeat: true; running: true; triggeredOnStart: true
         onTriggered: {
-            if (!_root._vehicle) { _root._cat = -1; _root._autoIndoor = false; return }
+            // Auto applies to the GROUND ROVER only: a drone waiting for its GPS fix (or on the
+            // bench) keeps the normal outdoor map (Vinoth 2026-12-24: drone flies outdoor only).
+            if (!_root._vehicle || _root._vehicle.groundRover !== true) { _root._cat = -1; _root._autoIndoor = false; return }
             const now = Date.now()
             const cat = _root._gpsLock >= 3 ? 1 : 0
             if (cat !== _root._cat) { _root._cat = cat; _root._catSinceMs = now; return }
@@ -110,10 +114,32 @@ Item {
     readonly property bool _poseOnMap: live !== null && live.mapPoseFresh && _mapReady && _originOk &&
                                        live.mapPose.map === _mv.name
     property string _mapError: ""
+
+    // ---- "AutoNav: Go here" (UI only: NOT connected, nothing is sent) --------------
+    // Goal in the map frame of the open map: {x, y, place: id|"", name}. Cleared on map change.
+    property var goal: null
+    function setGoalAtScreen(sx, sy) {
+        if (!_mapReady || !_originOk || !_mv) return
+        const px = (sx - savedMap.offX) / savedMap.zoom, py = (sy - savedMap.offY) / savedMap.zoom
+        if (px < 0 || py < 0 || px > _mv.width || py > _mv.height) return
+        goal = { x: _mv.origin[0] + px * _mv.resolution, y: _mv.origin[1] + (_mv.height - py) * _mv.resolution,
+                 place: "", name: "" }
+    }
+    function setGoalPlace(p) { if (p) goal = { x: p.x, y: p.y, place: p.id, name: p.name } }
+    // Why Go is not available. Go stays disabled while this list is non-empty; today it never is:
+    // the rover goto command does not exist and the armed safety tests have not been done.
+    readonly property var goBlockers: {
+        const r = []
+        if (!_vehicle || _vehicle.groundRover !== true) r.push(qsTr("No ground rover connected"))
+        if (!_poseOnMap) r.push(qsTr("Rover not localised on this map (relocalisation)"))
+        r.push(qsTr("Rover goto command not built yet (companion)"))
+        r.push(qsTr("Safety tests pending: throttle-drop, armed HOLD"))
+        return r
+    }
     // Gestures on the hidden outdoor map are switched off while it is covered (R10B).
     Binding { target: _root.mapItem; property: "pxlabsCovered"; value: _root.indoorActive; when: _root.mapItem !== null }
     on_PoseOnMapChanged: overlay.requestPaint()
-    on_MvChanged: _mapError = ""
+    on_MvChanged: { _mapError = ""; goal = null }     // a goal belongs to one map
 
     // ---- indoor cover ------------------------------------------------------
     Rectangle {
@@ -129,11 +155,16 @@ Item {
             enabled: !_root.pipMode
             acceptedButtons: Qt.AllButtons
             property point _last
-            onPressed: (m) => { _last = Qt.point(m.x, m.y) }
+            property point _down
+            property bool  _dragged: false
+            onPressed: (m) => { _last = Qt.point(m.x, m.y); _down = _last; _dragged = false }
             onPositionChanged: (m) => {
+                if (Math.hypot(m.x - _down.x, m.y - _down.y) > 6) _dragged = true
                 if (_root.view === "map") { savedMap.panBy(m.x - _last.x, m.y - _last.y) }
                 _last = Qt.point(m.x, m.y)
             }
+            // A click (not a drag) on the saved map drops the "Go here" goal marker.
+            onClicked: (m) => { if (!_dragged && _root.view === "map" && m.button === Qt.LeftButton) _root.setGoalAtScreen(m.x, m.y) }
             onWheel: (w) => {
                 const f = w.angleDelta.y > 0 ? 1.2 : 1 / 1.2
                 if (_root.view === "map") savedMap.zoomAt(w.x, w.y, f)
@@ -226,10 +257,19 @@ Item {
                 x: mapImg.x; y: mapImg.y; width: mapImg.width; height: mapImg.height
             }
 
-            // named places (read-only here; edit them in Indoor → Places)
+            // named places + selected mission route (read-only here; edit them in Indoor)
             Item {
                 x: savedMap.offX; y: savedMap.offY
                 visible: _root._mapReady && _root._originOk
+                width: _root._mv ? _root._mv.width * savedMap.zoom : 0
+                height: _root._mv ? _root._mv.height * savedMap.zoom : 0
+                PXLABSRouteCanvas {
+                    anchors.fill: parent
+                    mapView: _root._mv
+                    missions: _root.missions
+                    mission: _root.missions ? _root.missions.currentMission : null
+                    pxScale: savedMap.zoom
+                }
                 Repeater {
                     model: _root.places && _root._mv && _root.places.mapName === _root._mv.name ? _root.places.places : []
                     delegate: PXLABSPlaceMarker {
@@ -238,6 +278,17 @@ Item {
                         pxScale: savedMap.zoom
                     }
                 }
+            }
+
+            // "Go here" goal marker
+            Item {
+                visible: _root.goal !== null && _root._mapReady
+                x: _root.goal && _root._mv ? savedMap.offX + savedMap.px(_root.goal.x) * savedMap.zoom : 0
+                y: _root.goal && _root._mv ? savedMap.offY + savedMap.py(_root.goal.y) * savedMap.zoom : 0
+                z: 5
+                Rectangle { width: 26; height: 26; radius: 13; x: -13; y: -13; color: "transparent"; border.color: "#3AB0FF"; border.width: 3 }
+                Rectangle { width: 2; height: 34; x: -1; y: -17; color: "#3AB0FF" }
+                Rectangle { width: 34; height: 2; x: -17; y: -1; color: "#3AB0FF" }
             }
 
             // rover + scan on the map (only with a map pose for THIS map)
@@ -360,6 +411,62 @@ Item {
         }
     }
 
+    // ---- Go here panel (map view) --------------------------------------------------
+    Rectangle {
+        id: goPanel
+        visible: _root.indoorActive && !_root.pipMode && _root.view === "map" && _root._mapReady
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.leftMargin: ScreenTools.defaultFontPixelWidth * 8
+        width: ScreenTools.defaultFontPixelWidth * 34
+        height: goCol.implicitHeight + ScreenTools.defaultFontPixelHeight * 0.8
+        radius: ScreenTools.defaultFontPixelHeight * 0.3
+        color: Qt.rgba(0.07, 0.10, 0.15, 0.92)
+        border.color: "#1E2A3C"
+        ColumnLayout {
+            id: goCol
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: ScreenTools.defaultFontPixelWidth }
+            spacing: ScreenTools.defaultFontPixelHeight * 0.3
+            QGCLabel { text: qsTr("AutoNav: Go here"); font.bold: true }
+            QGCLabel {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                font.pointSize: ScreenTools.smallFontPointSize
+                color: "#C0C8D8"
+                text: _root.goal === null ? qsTr("Click the map, or pick a place:")
+                    : (_root.goal.name.length ? _root.goal.name + " · " : "")
+                      + qsTr("x %1  y %2 m").arg(_root.goal.x.toFixed(2)).arg(_root.goal.y.toFixed(2))
+            }
+            QGCComboBox {
+                id: goPlace
+                Layout.fillWidth: true
+                readonly property var list: _root.places && _root._mv && _root.places.mapName === _root._mv.name ? _root.places.places : []
+                model: [qsTr("Pick a place…")].concat(list.map(function(p) { return p.name }))
+                onActivated: (i) => { if (i > 0) _root.setGoalPlace(list[i - 1]); currentIndex = 0 }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                QGCButton {
+                    Layout.fillWidth: true
+                    text: qsTr("▶ Go here")
+                    enabled: false        // NOT connected: no goto command exists (see reasons)
+                }
+                QGCButton {
+                    text: qsTr("Clear")
+                    enabled: _root.goal !== null
+                    onClicked: _root.goal = null
+                }
+            }
+            QGCLabel {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                font.pointSize: ScreenTools.smallFontPointSize
+                color: "#FFC060"
+                text: qsTr("Not available:") + "\n• " + _root.goBlockers.join("\n• ")
+            }
+        }
+    }
+
     // honest note: where the rover is (or is not) on the saved map
     QGCLabel {
         visible: _root.indoorActive && !_root.pipMode
@@ -368,13 +475,16 @@ Item {
         anchors.topMargin: ScreenTools.defaultFontPixelHeight * 0.3
         font.pointSize: ScreenTools.smallFontPointSize
         color: _root.view === "map" && !_root._poseOnMap ? "#FFB020" : "#8090A8"
-        text: _root.view === "live"
+        // Base message first, then the draft-route warning in EVERY map case (Codex R13B).
+        readonly property string _base: _root.view === "live"
               ? qsTr("Live lidar around the rover · odometry (drifts) · display only")
               : !_root._mv ? ""
               : !_root._originOk ? qsTr("⚠ This map has a rotated origin: rover position not shown")
               : _root.cleanMap && flyClean.fallback.length ? flyClean.fallback
-              : _root._poseOnMap ? qsTr("Rover localised on %1").arg(_root._mv.name)
-              : qsTr("⚠ Rover position on this map not available (relocalisation not running) · reference picture only")
-              + (_root.cleanMap && flyClean.ready ? qsTr(" · Clean = filtered, obstacles may be hidden") : "")
+              : (_root._poseOnMap ? qsTr("Rover localised on %1").arg(_root._mv.name)
+                 : qsTr("⚠ Rover position on this map not available (relocalisation not running) · reference picture only"))
+                + (_root.cleanMap && flyClean.ready ? qsTr(" · Clean = filtered, obstacles may be hidden") : "")
+        text: _base + (_root.view === "map" && _root._mv && _root.missions && _root.missions.currentMission
+                       ? qsTr(" · Draft route %1: order only, cannot run").arg(_root.missions.currentMission.name) : "")
     }
 }

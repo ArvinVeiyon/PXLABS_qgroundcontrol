@@ -430,11 +430,19 @@ ApplicationWindow {
     PXLABSPlaces {
         id: _mappingPlaces
     }
+    // PXLABS: indoor missions (editor only, stored on this PC per map)
+    property alias mappingMissions: _mappingMissions
+    PXLABSMissions {
+        id: _mappingMissions
+        places: _mappingPlaces
+        loadFn: function(k, d) { return QGroundControl.loadGlobalSetting(k, d) }
+        saveFn: function(k, v) { QGroundControl.saveGlobalSetting(k, v) }
+    }
     Connections {
         target: _mappingRecorder
         function onMapViewChanged() {
             const mv = _mappingRecorder.mapView
-            if (mv) _mappingPlaces.open(mv.name, mv.sha256 || "")
+            if (mv) { _mappingPlaces.open(mv.name, mv.sha256 || ""); _mappingMissions.open(mv.name) }
         }
     }
 
@@ -458,6 +466,7 @@ ApplicationWindow {
         recorder:       _mappingRecorder
         live:           _mappingLive
         places:         _mappingPlaces
+        missions:       _mappingMissions
     }
 
     footer: LogReplayStatusBar {

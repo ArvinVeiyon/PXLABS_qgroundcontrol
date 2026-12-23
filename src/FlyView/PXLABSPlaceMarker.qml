@@ -31,13 +31,13 @@ Item {
         visible: _m.place !== null && typeof _m.place.yaw === "number"
         text: "▲"
         color: _m.selected ? "#FFD060" : "#7CFFB0"
-        font.pixelSize: _m._r * 1.6
+        font.pixelSize: _m._r * 2.6
         x: -width / 2; y: -height / 2
         id: arrow
         // 1. push the arrow out ahead of the dot, 2. turn it around the place point, which is the
         //    text's local centre (width/2, height/2) because the text is centred on (0,0).
         transform: [
-            Translate { y: -_m._r * 1.6 },
+            Translate { y: -_m._r * 2.0 },
             Rotation { origin.x: arrow.width / 2; origin.y: arrow.height / 2
                        angle: _m.place && typeof _m.place.yaw === "number" ? 90 - _m.place.yaw * 180 / Math.PI : 0 }
         ]

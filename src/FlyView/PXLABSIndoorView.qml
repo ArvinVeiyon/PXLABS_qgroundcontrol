@@ -26,6 +26,7 @@ Rectangle {
     required property var recorder
     property var  live:   null          // PXLABSMapLive (shared, owned by MainWindow)
     property var  places: null          // PXLABSPlaces (shared, owned by MainWindow)
+    property var  missions: null        // PXLABSMissions (shared, owned by MainWindow)
     // Places editing on the saved map: "" | "add" | "move" | "face" (applies to _selPlace)
     property string _placeMode: ""
     property string _selPlace:  ""
@@ -199,7 +200,7 @@ Rectangle {
                         { key: "mapping", text: qsTr("Mapping"), enabled: true },
                         { key: "maps",    text: qsTr("Maps"),    enabled: true },
                         { key: "places",  text: qsTr("Places"),  enabled: true },
-                        { key: "mission", text: qsTr("Mission"), enabled: false }
+                        { key: "mission", text: qsTr("Mission"), enabled: true }
                     ]
                     delegate: QGCButton {
                         Layout.fillWidth: true
@@ -210,7 +211,9 @@ Rectangle {
                         onClicked: {
                             _root._section = modelData.key
                             if (modelData.key === "maps") { recorder.listMaps(); recorder.refreshBuild(true) }
-                            if (modelData.key === "places") { _root._canvasMode = "map"; if (_root.places && !_root.places.loaded) _root.places.reload() }
+                            if (modelData.key === "places" || modelData.key === "mission") {
+                                _root._canvasMode = "map"; if (_root.places && !_root.places.loaded) _root.places.reload()
+                            }
                             if (modelData.key !== "places") _root._placeMode = ""
                         }
                     }
@@ -669,13 +672,153 @@ Rectangle {
                     }
                 }
 
-                // ======== Mission (later) ========
-                QGCLabel {
+                // ======== Mission (editor only: no Go) ========
+                ColumnLayout {
                     visible: _root._section === "mission"
                     Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    text: qsTr("Indoor missions come later, after a map passes the relocalisation check and the goal interface is approved.")
-                    font.pointSize: _small
+                    spacing: _pad * 0.5
+                    readonly property var ms: _root.missions
+                    readonly property var cur: ms ? ms.currentMission : null
+
+                    QGCLabel {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        font.pointSize: _small
+                        text: !recorder.mapView ? qsTr("Open a map first: Maps → View.")
+                            : qsTr("Plan a route through the places of %1. Saved on this PC.").arg(recorder.mapView.name)
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: noGo.implicitHeight + _pad * 0.6
+                        radius: 4
+                        color: "#2A1E10"
+                        border.color: "#FFB020"
+                        QGCLabel {
+                            id: noGo
+                            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: _pad * 0.4 }
+                            wrapMode: Text.WordWrap
+                            font.pointSize: _small
+                            color: "#FFC060"
+                            text: qsTr("Editor only: missions cannot be run yet. Needs: rover localised on this map, the rover mission command, approved safety rules, and the PX4 throttle-hold test.")
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: recorder.mapView !== null
+                        QGCComboBox {
+                            id: missionPick
+                            Layout.fillWidth: true
+                            model: parent.parent.ms ? parent.parent.ms.missions.map(function(m) { return m.name }) : []
+                            currentIndex: parent.parent.ms ? parent.parent.ms.missions.findIndex(function(m) { return m.id === parent.parent.ms.current }) : -1
+                            onActivated: (i) => { parent.parent.ms.current = parent.parent.ms.missions[i].id }
+                        }
+                        QGCButton {
+                            text: qsTr("New")
+                            enabled: parent.parent.ms && parent.parent.ms.canEdit
+                            onClicked: parent.parent.ms.create(parent.parent.ms.suggestName())
+                        }
+                    }
+                    QGCButton {
+                        visible: parent.ms && parent.ms.readOnly
+                        Layout.fillWidth: true
+                        text: qsTr("Discard bad data (keep valid missions)")
+                        onClicked: parent.ms.discardBad()
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: parent.cur !== null
+                        QGCTextField {
+                            Layout.fillWidth: true
+                            text: parent.parent.cur ? parent.parent.cur.name : ""
+                            maximumLength: 40
+                            onEditingFinished: if (parent.parent.cur && text.trim() !== parent.parent.cur.name) {
+                                                   if (!parent.parent.ms.rename(text)) text = parent.parent.cur.name
+                                               }
+                        }
+                        QGCButton {
+                            // "Sure?" is bound to ONE mission of ONE map and cleared before removal (R13-3)
+                            property string armedFor: ""
+                            readonly property string _key: parent.parent.ms ? parent.parent.ms.mapName + "/" + parent.parent.ms.current : ""
+                            on_KeyChanged: armedFor = ""
+                            enabled: parent.parent.ms && parent.parent.ms.canEdit
+                            text: armedFor === _key && _key.length ? qsTr("Sure?") : qsTr("Delete")
+                            onClicked: {
+                                if (armedFor === _key) { armedFor = ""; disarmM.stop(); parent.parent.ms.removeMission() }
+                                else { armedFor = _key; disarmM.restart() }
+                            }
+                            Timer { id: disarmM; interval: 3000; onTriggered: parent.armedFor = "" }
+                        }
+                    }
+                    // steps
+                    Repeater {
+                        model: parent.cur ? parent.cur.steps : []
+                        delegate: Rectangle {
+                            required property var modelData
+                            required property int index
+                            readonly property var ms: _root.missions
+                            readonly property var pl: ms ? ms.placeOf(modelData.place) : null
+                            Layout.fillWidth: true
+                            implicitHeight: stepRow.implicitHeight + _pad * 0.5
+                            radius: 4
+                            color: pl ? "#141C2A" : "#3A1414"
+                            RowLayout {
+                                id: stepRow
+                                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: _pad * 0.4 }
+                                QGCLabel { text: (index + 1) + "."; font.bold: true; color: "#FFB020" }
+                                QGCLabel {
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                    text: pl ? pl.name : qsTr("(deleted place)")
+                                    color: pl ? "#E6EEF8" : "#FF8080"
+                                }
+                                QGCLabel { text: qsTr("wait"); font.pointSize: _small; color: "#8090A8" }
+                                QGCTextField {
+                                    Layout.preferredWidth: ScreenTools.defaultFontPixelWidth * 6
+                                    text: String(modelData.wait_s)
+                                    inputMethodHints: Qt.ImhDigitsOnly
+                                    validator: IntValidator { bottom: 0; top: 600 }
+                                    onEditingFinished: { const v = parseInt(text); if (!isNaN(v) && v !== modelData.wait_s) ms.setWait(index, v) }
+                                }
+                                QGCLabel { text: qsTr("s"); font.pointSize: _small; color: "#8090A8" }
+                                QGCButton { text: "▲"; enabled: index > 0; onClicked: ms.moveStep(index, -1) }
+                                QGCButton { text: "▼"; enabled: index < ms.currentMission.steps.length - 1; onClicked: ms.moveStep(index, 1) }
+                                QGCButton { text: "✕"; onClicked: ms.removeStep(index) }
+                            }
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: parent.cur !== null
+                        QGCComboBox {
+                            id: stepPlace
+                            Layout.fillWidth: true
+                            model: _root.places ? _root.places.places.map(function(p) { return p.name }) : []
+                        }
+                        QGCButton {
+                            text: qsTr("＋ Add step")
+                            enabled: _root.places && stepPlace.currentIndex >= 0 && stepPlace.currentIndex < _root.places.places.length
+                            onClicked: _root.missions.addStep(_root.places.places[stepPlace.currentIndex].id, 0)
+                        }
+                    }
+                    QGCLabel {
+                        visible: parent.cur !== null
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        font.pointSize: _small
+                        readonly property var problems: parent.ms && parent.cur ? parent.ms.check(parent.cur) : []
+                        color: problems.length ? "#FFC060" : "#8090A8"
+                        text: parent.cur ? (problems.length ? "⚠ " + problems.join(" ")
+                              : qsTr("%1 steps · about %2 m in straight lines (the planner's real path is longer)")
+                                    .arg(parent.cur.steps.length).arg(parent.ms.lengthM(parent.cur).toFixed(1))) : ""
+                    }
+                    QGCLabel {
+                        visible: parent.ms && parent.ms.feedback.length > 0
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        font.pointSize: _small
+                        color: parent.ms && parent.ms.feedbackError ? "#FF8080" : "#C0C8D8"
+                        text: parent.ms ? parent.ms.feedback : ""
+                    }
                 }
 
                 // Transient command feedback (separate from the persistent instruction).
@@ -748,6 +891,14 @@ Rectangle {
                         enabled: _root._placeMode !== ""
                         cursorShape: enabled ? Qt.CrossCursor : Qt.ArrowCursor
                         onClicked: (m) => _root._mapClick(m.x / _root._mapScale, m.y / _root._mapScale)
+                    }
+                    PXLABSRouteCanvas {
+                        anchors.fill: parent
+                        visible: _root._section === "mission" && _root._originOk
+                        mapView: recorder.mapView
+                        missions: _root.missions
+                        mission: _root.missions ? _root.missions.currentMission : null
+                        pxScale: _root._mapScale
                     }
                     Repeater {
                         model: _root.places && recorder.mapView && _root.places.mapName === recorder.mapView.name && _root._originOk

@@ -169,6 +169,8 @@ public:
     Q_PROPERTY(bool                 multiRotor                  READ multiRotor                                                     NOTIFY vehicleTypeChanged)
     Q_PROPERTY(bool                 vtol                        READ vtol                                                           NOTIFY vehicleTypeChanged)
     Q_PROPERTY(bool                 rover                       READ rover                                                          NOTIFY vehicleTypeChanged)
+    // [PXLABS] exactly MAV_TYPE_GROUND_ROVER (rover() also includes boats): used by the HOLD button
+    Q_PROPERTY(bool                 groundRover                 READ groundRover                                                    NOTIFY vehicleTypeChanged)
     Q_PROPERTY(bool                 sub                         READ sub                                                            NOTIFY vehicleTypeChanged)
     Q_PROPERTY(VehicleSupports*     supports                    READ supports                                                       CONSTANT)
     Q_PROPERTY(QString              prearmError                 READ prearmError                WRITE setPrearmError                NOTIFY prearmErrorChanged)
@@ -469,6 +471,7 @@ public:
     bool multiRotor() const;
     bool vtol() const;
     bool rover() const;
+    bool groundRover() const { return vehicleType() == MAV_TYPE_GROUND_ROVER; }   // [PXLABS]
     bool sub() const;
     bool spacecraft() const;
 

@@ -935,6 +935,14 @@ Item {
         }
     }
 
+    // PXLABS: HOLD (MAVLink mode change straight to PX4; not via SSH/companion)
+    PXLABSHoldButton {
+        z: 7
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: (parentToolInsets ? parentToolInsets.bottomEdgeCenterInset : 0) + ScreenTools.defaultFontPixelHeight * 0.5
+    }
+
     // PXLABS: mapping mini window (drive with FPV video, see the recording)
     PXLABSMappingHud {
         z:        6
