@@ -168,4 +168,23 @@ TestCase {
         compare(live.mount.yaw, -Math.PI / 2)
         compare(live.mount.x, 0.331)
     }
+
+    // ---- map_pose (proposed contract 2026-12-24) -------------------------------
+    function test_map_pose_parsed_and_cleared() {
+        live.wanted = true
+        Pxlabs.streams[Pxlabs.streams.length - 1].line(JSON.stringify({ t: 1, pose: null, scan: null, rec: false,
+            map_pose: { map: "house_map_v5", x: 1.5, y: -2, yaw: 0.3 } }))
+        compare(live.mapPose.map, "house_map_v5"); compare(live.mapPose.x, 1.5)
+        Pxlabs.streams[Pxlabs.streams.length - 1].line(JSON.stringify({ t: 2, pose: null, scan: null, rec: false }))
+        compare(live.mapPose, null)
+    }
+    function test_map_pose_bad_ignored() {
+        live.wanted = true
+        Pxlabs.streams[Pxlabs.streams.length - 1].line(JSON.stringify({ t: 1, pose: null, scan: null, rec: false,
+            map_pose: { map: "", x: 1, y: 2, yaw: 0 } }))
+        compare(live.mapPose, null)
+        Pxlabs.streams[Pxlabs.streams.length - 1].line(JSON.stringify({ t: 1, pose: null, scan: null, rec: false,
+            map_pose: { map: "m", x: "1", y: 2, yaw: 0 } }))
+        compare(live.mapPose, null)
+    }
 }

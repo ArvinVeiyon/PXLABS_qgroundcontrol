@@ -431,6 +431,7 @@ ApplicationWindow {
     PXLABSMapLive {
         id: _mappingLive
         wanted: (indoorView.visible && indoorView.liveOn && indoorView._canvasMode === "live") ||
+                (flyView.visible && _mappingRecorder.flyIndoorLive) ||
                 (flyView.visible && _mappingRecorder.hudOpen && _mappingRecorder.hudLidar &&
                  (_mappingRecorder.recState === "recording" ||
                   (_mappingRecorder.recState === "unknown" && _mappingRecorder.maybeRecording)))

@@ -46,12 +46,18 @@ Item {
     property bool   rec:       false
     property double lastMs:    0             // time of the last line with a valid scan
     property double poseMs:    0             // time of the last valid pose
+    // Rover pose on a SAVED map (map frame), only when the companion is localised on that map.
+    // Proposed contract addition 2026-12-24: "map_pose":{"map":name,"x","y","yaw"}. Absent = not localised.
+    property var    mapPose:   null          // {map, x, y, yaw}
+    property double mapPoseMs: 0
+    readonly property bool mapPoseFresh: active && mapPose !== null && mapPoseMs > 0 && (_now - mapPoseMs) < 2000
     property string error:     ""
     property int    lines:     0
     readonly property bool fresh:     active && lastMs > 0 && (_now - lastMs) < 2000   // scan
     readonly property bool poseFresh: active && poseMs > 0 && (_now - poseMs) < 2000
     onFreshChanged: updated()          // repaint when data goes stale (Codex R2-4)
     onPoseFreshChanged: updated()
+    onMapPoseFreshChanged: updated()
 
     signal updated()
 
@@ -103,6 +109,14 @@ Item {
         } else {
             pose = null
         }
+        const mp = o.map_pose
+        if (mp && typeof mp.map === "string" && mp.map.length && typeof mp.x === "number" &&
+                typeof mp.y === "number" && typeof mp.yaw === "number") {
+            mapPose = { map: mp.map, x: mp.x, y: mp.y, yaw: mp.yaw }
+            mapPoseMs = Date.now()
+        } else {
+            mapPose = null
+        }
         const s = o.scan
         const mm = (s && typeof s.n === "number" && s.n > 0 && typeof s.angle_inc === "number" &&
                     typeof s.r_mm_b64 === "string") ? _decode(s.r_mm_b64, s.n) : null
@@ -138,6 +152,7 @@ Item {
             _live._stream = null
             _live.scan = []
             _live.pose = null
+            _live.mapPose = null
             _live.updated()
             if (err && err.length) _live.error = err
             if (_live.wanted) restartTimer.restart()
@@ -154,6 +169,8 @@ Item {
         scan = []
         lastMs = 0
         poseMs = 0
+        mapPose = null
+        mapPoseMs = 0
         updated()
     }
 

@@ -67,6 +67,7 @@ Item {
     property bool   mapsAll:        false         // list every map, not only G-Control's
 
     // ---- saved map viewer (companion R4) ----
+    property bool   flyIndoorLive:  false         // Fly View indoor map is shown (wants the live stream)
     property var    mapView:        null          // {name, url, width, height, resolution, origin, cells, sha256}
     property bool   mapLoading:     _getReq !== null
     property string mapLoadingName: ""

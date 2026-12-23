@@ -15,6 +15,7 @@ Map {
     opacity:    0.99 // https://bugreports.qt.io/browse/QTBUG-82185
 
     property string mapName:                        'defaultMap'
+    property bool   pxlabsCovered:                  false   ///< [PXLABS] indoor map covers this map: no gestures
     property bool   isSatelliteMap:                 activeMapType.name.indexOf("Satellite") > -1 || activeMapType.name.indexOf("Hybrid") > -1
     property var    gcsPosition:                    QGroundControl.qgcPositionManger.gcsPosition
     property real   gcsHeading:                     QGroundControl.qgcPositionManger.gcsHeading
@@ -123,7 +124,7 @@ Map {
         // MultiPointTouchAreas and zoom the map instead. The permission can't be removed since
         // pinch on the map itself must take over from the panning MultiPointTouchArea below.
         // See GitHub issue #13450.
-        enabled: !_map.pinchZoomDisabledByVirtualJoysticks
+        enabled: !_map.pinchZoomDisabledByVirtualJoysticks && !_map.pxlabsCovered   // [PXLABS]
 
         property var pinchStartGeoCoord     // geo coordinate under centroid at pinch start
         property var pinchStartScreenPoint  // screen point of centroid at pinch start
@@ -144,6 +145,7 @@ Map {
     }
 
     WheelHandler {
+        enabled: !_map.pxlabsCovered    // [PXLABS] indoor map covers this map
         // WheelHandler's default acceptedDevices=Mouse silently drops trackpad scroll events on
         // multiple platforms:
         //   - Linux/Wayland (QTBUG-112394 / QTBUG-112432): the Wayland

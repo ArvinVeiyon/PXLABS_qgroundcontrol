@@ -82,6 +82,18 @@ Item {
             mapName:                "FlightDisplayView"
             enabled:                !_is3DMode
             visible:                !_is3DMode
+
+            // PXLABS: indoor map over the outdoor map when there is no GPS (or Indoor is picked).
+            // A CHILD of the map, so it moves with it into PiP and the detached window (Codex R10-1).
+            PXLABSFlyIndoorMap {
+                anchors.fill:   parent
+                z:              10000
+                recorder:       mainWindow.mappingRecorder
+                live:           mainWindow.mappingLive
+                mapItem:        mapControl
+                pipMode:        mapControl.pipState.state === mapControl.pipState.pipState   // detached window = full (R10B)
+                topInset:       pipMode ? 0 : toolbar.height
+            }
         }
 
         FlyViewVideo {

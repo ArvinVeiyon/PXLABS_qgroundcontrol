@@ -27,6 +27,7 @@ Rectangle {
     property var  live:   null          // PXLABSMapLive (shared, owned by MainWindow)
     property bool liveOn: true          // operator switch for the live lidar in this view
     // Live view orientation: rover arrow always up (default) or fixed odom axes. Remembered.
+    property bool cleanMap: QGroundControl.loadGlobalSetting("pxlabs_map_clean", "1") !== "0"
     property bool headingUp: QGroundControl.loadGlobalSetting("pxlabs_indoor_heading_up", "1") !== "0"
 
     property string _canvasMode: "live" // live | map
@@ -560,6 +561,13 @@ Rectangle {
                     cache: false
                     width:  mv ? mv.width  * _root._mapScale : 0
                     height: mv ? mv.height * _root._mapScale : 0
+                    PXLABSCleanMap {
+                        id: indoorClean
+                        anchors.fill: parent
+                        unknownColor: "#0B0F16"          // opaque: covers the raw image underneath
+                        visible: _root.cleanMap && mapImg.status === Image.Ready && ready
+                        mapView: mapImg.status === Image.Ready ? mapImg.mv : null
+                    }
                     x: Math.max(0, (mapFlick.width - width) / 2)
                     y: Math.max(0, (mapFlick.height - height) / 2)
                     // map frame origin (0,0)
@@ -621,6 +629,15 @@ Rectangle {
                     onClicked: _root.liveOn = checked
                 }
                 QGCCheckBox {
+                    visible: _root._canvasMode === "map"
+                    text: qsTr("Clean")
+                    checked: _root.cleanMap
+                    onClicked: {
+                        _root.cleanMap = checked
+                        QGroundControl.saveGlobalSetting("pxlabs_map_clean", checked ? "1" : "0")
+                    }
+                }
+                QGCCheckBox {
                     visible: _root._canvasMode === "live"
                     text: qsTr("Heading up")
                     checked: _root.headingUp
@@ -642,7 +659,9 @@ Rectangle {
                           ? (_root.live && _root.live.fresh ? (_root.headingUp ? qsTr("heading up · ") : qsTr("odom axes · "))
                              + qsTr("odom (drifts) · %1 pts").arg(_root.live.scan.length) : "")
                           : (recorder.mapView ? qsTr("%1 × %2 m · %3 m/cell").arg((recorder.mapView.width * recorder.mapView.resolution).toFixed(1))
-                                                  .arg((recorder.mapView.height * recorder.mapView.resolution).toFixed(1)).arg(recorder.mapView.resolution) : "")
+                                                  .arg((recorder.mapView.height * recorder.mapView.resolution).toFixed(1)).arg(recorder.mapView.resolution)
+                             + (!_root.cleanMap ? "" : indoorClean.fallback.length ? " · " + indoorClean.fallback
+                                : qsTr(" · Clean = filtered, obstacles may be hidden")) : "")
                 }
                 QGCButton { text: "−"; onClicked: _root._zoom(1 / 1.4) }
                 QGCButton { text: "+"; onClicked: _root._zoom(1.4) }
