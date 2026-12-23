@@ -26,6 +26,8 @@ QtObject {
         function mapBuildStart(bag, name)    { const r = root._make("build-start"); r.args = ["build-start", bag, name]; return r }
         function mapBuildStatus(background)  { return root._make("build-status", background) }
         function mapBuildStop()              { return root._make("build-stop") }
+        function mapPlacesGet(name)          { const r = root._make("places-get"); r.args = ["places-get", name]; return r }
+        function mapPlacesPut(name, json)    { const r = root._make("places-put"); r.args = ["places-put", name, json]; return r }
         function mapGet(name)                { const c = Qt.createComponent("FakeStream.qml"); const st = c.createObject(root, { kind: "map-get", arg: name }); root.getStreams.push(st); return st }
         function mapLive()                   { const c = Qt.createComponent("FakeStream.qml"); const st = c.createObject(root); root.streams.push(st); return st }
     }

@@ -27,6 +27,7 @@ Item {
 
     property var   recorder:  null         // PXLABSMappingRecorder (MainWindow)
     property var   live:      null         // PXLABSMapLive (MainWindow)
+    property var   places:    null         // PXLABSPlaces (MainWindow): shown here, edited in Indoor
     property Item  mapItem:   null         // FlyViewMap, the area we cover
     property bool  pipMode:   false        // map shown small (picture-in-picture)
     property real  topInset:  0            // toolbar height when the map is full window
@@ -223,6 +224,20 @@ Item {
                 visible: _root.cleanMap && _root._mapReady && ready
                 mapView: _root._mapReady ? _root._mv : null
                 x: mapImg.x; y: mapImg.y; width: mapImg.width; height: mapImg.height
+            }
+
+            // named places (read-only here; edit them in Indoor → Places)
+            Item {
+                x: savedMap.offX; y: savedMap.offY
+                visible: _root._mapReady && _root._originOk
+                Repeater {
+                    model: _root.places && _root._mv && _root.places.mapName === _root._mv.name ? _root.places.places : []
+                    delegate: PXLABSPlaceMarker {
+                        place: modelData
+                        mapView: _root._mv
+                        pxScale: savedMap.zoom
+                    }
+                }
             }
 
             // rover + scan on the map (only with a map pose for THIS map)

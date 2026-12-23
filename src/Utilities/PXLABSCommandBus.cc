@@ -29,7 +29,7 @@ bool mapRead(const QStringList& args)
 {
     return args.value(0) == "companion" &&
            (args.value(1) == "map-record-status" || args.value(1) == "map-list" ||
-            args.value(1) == "map-build-status");
+            args.value(1) == "map-build-status" || args.value(1) == "map-places-get");
 }
 
 bool mapStop(const QStringList& args)
@@ -48,6 +48,8 @@ int mapTimeoutS(const QStringList& args)
     if (a == "map-record-start") return 55;
     if (a == "map-build-start" || a == "map-build-stop") return 45;
     if (a == "map-build-status") return 25;
+    if (a == "map-places-get")   return 25;
+    if (a == "map-places-put")   return 30;
     if (a == "map-get")          return 240;  // companion: cold export up to 180 s + file fetch
     if (a == "map-record-stop")  return 85;   // companion: up to 60 s internal (MCAP finalise + bag info)
     return 0;
@@ -67,7 +69,9 @@ Permission permission(const QStringList& args)
             // Mapping only records sensors (no motion, no radio change) and is done while driving armed in Manual.
             "map-record-start", "map-record-status", "map-record-stop", "map-list",
             // Map build runs on ROZ-NAV2 (CPU only, no motion); map-get only reads a copy of the map.
-            "map-build-start", "map-build-status", "map-build-stop", "map-get"}.contains(action)) ||
+            "map-build-start", "map-build-status", "map-build-stop", "map-get",
+            // Places: a list of names/positions stored next to the map. No motion, no radio.
+            "map-places-get", "map-places-put"}.contains(action)) ||
         (group == "relay" && action == "wfb" &&
          QStringList{"refresh", "status", "logs", "view-config", "list-nics"}.contains(args.value(2)))) {
         return Permission::Allow;

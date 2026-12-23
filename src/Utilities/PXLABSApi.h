@@ -226,6 +226,18 @@ public:
     }
     Q_INVOKABLE PXLABSRequest* mapBuildStop() { return _run({_name, QStringLiteral("map-build-stop")}); }
 
+    // Named places of a saved map (companion 2026-12-24): read, or replace the whole set.
+    // The JSON goes to the CLI on stdin (no command-line length limit, not in the process list).
+    Q_INVOKABLE PXLABSRequest* mapPlacesGet(const QString& name)
+    {
+        return _run({_name, QStringLiteral("map-places-get"), QStringLiteral("--name=") + name});
+    }
+    Q_INVOKABLE PXLABSRequest* mapPlacesPut(const QString& name, const QString& json)
+    {
+        return _bus->enqueue({_name, QStringLiteral("map-places-put"), QStringLiteral("--name=") + name},
+                             PXLABSRequest::Interactive, json.toUtf8());
+    }
+
     // Export a saved map (PNG + YAML) and fetch it to this PC (companion R4).
     // Prints one JSON line with local file paths; the PNG sha256 is verified.
     // Runs in its OWN process (not the command queue): a cold export can take

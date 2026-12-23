@@ -425,6 +425,19 @@ ApplicationWindow {
         id: _mappingRecorder
     }
 
+    // PXLABS: named places of the open saved map (stored on the rover). Follows the map in view.
+    property alias mappingPlaces: _mappingPlaces
+    PXLABSPlaces {
+        id: _mappingPlaces
+    }
+    Connections {
+        target: _mappingRecorder
+        function onMapViewChanged() {
+            const mv = _mappingRecorder.mapView
+            if (mv) _mappingPlaces.open(mv.name, mv.sha256 || "")
+        }
+    }
+
     // PXLABS: live lidar stream (display only). Runs while the Indoor live view
     // is shown, or while recording with the Fly View mini window open.
     property alias mappingLive: _mappingLive
@@ -444,6 +457,7 @@ ApplicationWindow {
         visible:        false
         recorder:       _mappingRecorder
         live:           _mappingLive
+        places:         _mappingPlaces
     }
 
     footer: LogReplayStatusBar {

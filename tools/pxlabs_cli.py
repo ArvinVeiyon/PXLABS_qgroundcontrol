@@ -78,6 +78,11 @@ MAP_BUILD_ACTIONS = {"map-build-start": "build-start", "map-build-status": "buil
 MAP_BAG_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")      # bag folder name, no paths (contract R3)
 MAP_DEADLINE_S.update({"map-build-start": 40, "map-build-status": 20, "map-build-stop": 40,
                        "map-get": 230})            # map-get: companion ceiling 180 s + fetch
+# Named places per map (companion 2026-12-24, codex-work 049598d): stored next to the
+# map on ROZ-NAV2, written atomically. put replaces the whole set; JSON on stdin.
+MAP_PLACES_ACTIONS = {"map-places-get": "places-get", "map-places-put": "places-put"}
+MAP_DEADLINE_S.update({"map-places-get": 20, "map-places-put": 25})
+MAP_PLACES_MAX_BYTES = 256 * 1024                  # companion limit
 
 
 # ---------------------------------------------------------------------------
@@ -147,8 +152,9 @@ def _trusted_client():
     return client
 
 
-def ssh_exec(host, port, username, password, command, *, until=None):
-    """Use a monotonic cutoff across the SSH handshake, command and response."""
+def ssh_exec(host, port, username, password, command, *, until=None, input_bytes=None):
+    """Use a monotonic cutoff across the SSH handshake, command and response.
+    input_bytes: sent to the remote command's stdin (not with sudo)."""
     ssh = _trusted_client()
     timer = None
 
@@ -173,6 +179,9 @@ def ssh_exec(host, port, username, password, command, *, until=None):
         if sudo:
             budget(15)
             stdin.write(password + "\n")
+            stdin.flush()
+        elif input_bytes:
+            stdin.write(input_bytes)
             stdin.flush()
         channel = stdout.channel
         channel.shutdown_write()
@@ -1205,6 +1214,35 @@ def companion_actions(args, cfg):
             return 2
         return map_get_fetch(ip, port, username, password, args.name)
 
+    if action in MAP_PLACES_ACTIONS:
+        name = args.name or ""
+        if not MAP_LABEL_RE.fullmatch(name):
+            print("ERROR: map name must be 1-40 chars: letters, digits, _ or -", file=sys.stderr)
+            return 2
+        data = None
+        if action == "map-places-put":
+            data = sys.stdin.buffer.read(MAP_PLACES_MAX_BYTES + 1)
+            if len(data) > MAP_PLACES_MAX_BYTES:
+                print("ERROR: places JSON over 256 KB", file=sys.stderr)
+                return 2
+            try:
+                doc = json.loads(data.decode("utf-8"))
+            except Exception:
+                print("ERROR: places must be one JSON object on stdin", file=sys.stderr)
+                return 2
+            if not isinstance(doc, dict) or doc.get("map") != name or not isinstance(doc.get("places"), list):
+                print("ERROR: places JSON must be {\"map\": <name>, \"places\": [...]} for this map", file=sys.stderr)
+                return 2
+            data = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+        until = time.monotonic() + MAP_DEADLINE_S[action]
+        ok, out, err, st = ssh_exec(ip, port, username, password,
+                                    " ".join(shlex.quote(a) for a in [MAP_CMD, MAP_PLACES_ACTIONS[action], name]),
+                                    until=until, input_bytes=data)
+        if not out and err.startswith("SSH error"):
+            print(err.strip() + "\nOUTCOME UNKNOWN: the companion did not answer.", file=sys.stderr, flush=True)
+            return MAP_EXIT_SSH
+        return run_cmd(ok, out, err, st)
+
     if action in MAP_BUILD_ACTIONS:
         argv = [MAP_CMD, MAP_BUILD_ACTIONS[action]]
         if action == "map-build-start":
@@ -1691,6 +1729,7 @@ def main():
         "reboot", "shutdown", "ssh-terminal",
         "map-record-start", "map-record-status", "map-record-stop", "map-list",
         "map-build-start", "map-build-status", "map-build-stop", "map-get", "map-live",
+        "map-places-get", "map-places-put",
     ])
     p_comp.add_argument("--swap",       action="store_true", help="swap camera mapping")
     p_comp.add_argument("--device",     default=None, help="camera device path or stable id/alias (no default — "
@@ -1700,7 +1739,7 @@ def main():
     p_comp.add_argument("--format",     default="MJPG",        help="pixel format e.g. MJPG or UYVY")
     p_comp.add_argument("--all",        action="store_true",   help="camera-list: include non-streamable nodes; map-list: every map, not only G-Control's")
     p_comp.add_argument("--id",         default="",            help="camera-set-alias: stable camera id")
-    p_comp.add_argument("--name",       default="",            help="camera-set-alias: alias (1-32 chars)")
+    p_comp.add_argument("--name",       default="",            help="camera-set-alias: alias (1-32 chars); map-get / map-places-*: map name")
     p_comp.add_argument("--primary",    default="",            help="camera-apply: primary camera id/alias/dev")
     p_comp.add_argument("--secondary",  default="",            help="camera-apply: secondary PiP camera id/alias/dev")
     p_comp.add_argument("--label",      default="",            help="map-record-start: recording label (letters, digits, _ -)")

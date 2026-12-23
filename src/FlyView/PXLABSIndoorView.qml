@@ -25,6 +25,29 @@ Rectangle {
 
     required property var recorder
     property var  live:   null          // PXLABSMapLive (shared, owned by MainWindow)
+    property var  places: null          // PXLABSPlaces (shared, owned by MainWindow)
+    // Places editing on the saved map: "" | "add" | "move" | "face" (applies to _selPlace)
+    property string _placeMode: ""
+    property string _selPlace:  ""
+    readonly property bool _originOk: recorder.mapView !== null &&
+                                      (recorder.mapView.origin.length < 3 || Math.abs(recorder.mapView.origin[2]) < 1e-6)
+    function _placeById(id) { return places ? places.places.find(function(p) { return p.id === id }) : undefined }
+    function _mapClick(px, py) {
+        const mv = recorder.mapView
+        if (!places || !mv || _placeMode === "") return
+        const m = places.toMap(mv, px, py)
+        if (_placeMode === "add") {
+            const id = places.add(places.suggestName(), m.x, m.y, null)
+            if (id.length) _selPlace = id
+            _placeMode = ""
+        } else if (_placeMode === "move" && _selPlace.length) {
+            places.move(_selPlace, m.x, m.y); _placeMode = ""
+        } else if (_placeMode === "face" && _selPlace.length) {
+            const p = _placeById(_selPlace)
+            if (p && Math.hypot(m.x - p.x, m.y - p.y) > mv.resolution) places.setYaw(_selPlace, Math.atan2(m.y - p.y, m.x - p.x))
+            _placeMode = ""
+        }
+    }
     property bool liveOn: true          // operator switch for the live lidar in this view
     // Live view orientation: rover arrow always up (default) or fixed odom axes. Remembered.
     property bool cleanMap: QGroundControl.loadGlobalSetting("pxlabs_map_clean", "1") !== "0"
@@ -175,6 +198,7 @@ Rectangle {
                     model: [
                         { key: "mapping", text: qsTr("Mapping"), enabled: true },
                         { key: "maps",    text: qsTr("Maps"),    enabled: true },
+                        { key: "places",  text: qsTr("Places"),  enabled: true },
                         { key: "mission", text: qsTr("Mission"), enabled: false }
                     ]
                     delegate: QGCButton {
@@ -186,6 +210,8 @@ Rectangle {
                         onClicked: {
                             _root._section = modelData.key
                             if (modelData.key === "maps") { recorder.listMaps(); recorder.refreshBuild(true) }
+                            if (modelData.key === "places") { _root._canvasMode = "map"; if (_root.places && !_root.places.loaded) _root.places.reload() }
+                            if (modelData.key !== "places") _root._placeMode = ""
                         }
                     }
                 }
@@ -506,6 +532,143 @@ Rectangle {
                     }
                 }
 
+                // ======== Places ========
+                ColumnLayout {
+                    visible: _root._section === "places"
+                    Layout.fillWidth: true
+                    spacing: _pad * 0.5
+
+                    QGCLabel {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        font.pointSize: _small
+                        text: !recorder.mapView ? qsTr("Open a map first: Maps → View.")
+                            : qsTr("Named places on %1. Stored on the rover next to the map, shared by every G-Control.").arg(recorder.mapView.name)
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: recorder.mapView !== null && _root.places !== null
+                        QGCLabel {
+                            Layout.fillWidth: true
+                            font.pointSize: _small
+                            wrapMode: Text.WordWrap
+                            color: !_root.places ? "#8090A8" : _root.places.dirty ? "#FFC060" : _root.places.loaded ? "#7CFFB0" : "#FF8080"
+                            text: !_root.places ? ""
+                                : _root.places.loading ? qsTr("Loading places…")
+                                : _root.places.saving ? qsTr("Saving…")
+                                : _root.places.dirty ? qsTr("⚠ Not saved on the rover")
+                                : _root.places.loaded ? qsTr("%1 place(s) · saved on the rover").arg(_root.places.places.length)
+                                : qsTr("Not loaded: read-only")
+                        }
+                        QGCButton {
+                            visible: _root.places && (_root.places.dirty || !_root.places.loaded)
+                            enabled: _root.places && !_root.places.loading && !_root.places.saving
+                            text: qsTr("Retry")
+                            onClicked: _root.places.dirty ? _root.places.save() : _root.places.reload()
+                        }
+                    }
+                    QGCLabel {
+                        visible: _root.places && _root.places.shaMismatch
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        font.pointSize: _small
+                        color: "#FFC060"
+                        text: qsTr("⚠ These places were saved on an older version of this map. Check each position, then confirm.")
+                    }
+                    QGCButton {
+                        visible: _root.places && _root.places.unsavedCount >= 0
+                        Layout.fillWidth: true
+                        enabled: _root.places && _root.places.canEdit && _root._originOk
+                        text: qsTr("Restore unsaved edits from before (%1 places)").arg(_root.places ? _root.places.unsavedCount : 0)
+                        onClicked: _root.places.restoreUnsaved()
+                    }
+                    QGCButton {
+                        visible: _root.places && _root.places.shaMismatch
+                        Layout.fillWidth: true
+                        enabled: _root.places && _root.places.canEdit && _root._originOk
+                        text: qsTr("Positions checked: confirm for this map version")
+                        onClicked: _root.places.acceptVersion()
+                    }
+                    QGCLabel {
+                        visible: recorder.mapView !== null && !_root._originOk
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        font.pointSize: _small
+                        color: "#FF8080"
+                        text: qsTr("This map has a rotated origin: places cannot be edited on it.")
+                    }
+                    QGCButton {
+                        Layout.fillWidth: true
+                        text: _root._placeMode === "add" ? qsTr("Click on the map… (Cancel)") : qsTr("＋ Add place (click on the map)")
+                        enabled: _root.places && _root.places.canEdit && _root._originOk && recorder.mapView !== null
+                        onClicked: { _root._placeMode = _root._placeMode === "add" ? "" : "add"; _root._canvasMode = "map" }
+                    }
+                    Repeater {
+                        model: _root.places ? _root.places.places : []
+                        delegate: Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: placeCol.implicitHeight + _pad * 0.6
+                            radius: 4
+                            color: _root._selPlace === modelData.id ? "#1C2A40" : "#141C2A"
+                            border.color: _root._selPlace === modelData.id ? "#FFB020" : "transparent"
+                            MouseArea { anchors.fill: parent; onClicked: _root._selPlace = modelData.id }
+                            ColumnLayout {
+                                id: placeCol
+                                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: _pad * 0.4 }
+                                spacing: 2
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    QGCTextField {
+                                        Layout.fillWidth: true
+                                        text: modelData.name
+                                        enabled: _root.places.canEdit && _root._originOk
+                                        maximumLength: 40
+                                        onEditingFinished: if (text.trim() !== modelData.name) {
+                                                               if (!_root.places.rename(modelData.id, text)) text = modelData.name
+                                                           }
+                                        onActiveFocusChanged: if (activeFocus) _root._selPlace = modelData.id
+                                    }
+                                    QGCButton {
+                                        property bool armedDelete: false
+                                        text: armedDelete ? qsTr("Sure?") : qsTr("Delete")
+                                        enabled: _root.places.canEdit && _root._originOk
+                                        onClicked: { if (armedDelete) _root.places.remove(modelData.id); else { armedDelete = true; disarm.restart() } }
+                                        Timer { id: disarm; interval: 3000; onTriggered: parent.armedDelete = false }
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    QGCLabel {
+                                        Layout.fillWidth: true
+                                        font.pointSize: _small
+                                        color: "#8090A8"
+                                        text: qsTr("x %1  y %2 m").arg(modelData.x.toFixed(2)).arg(modelData.y.toFixed(2))
+                                              + (typeof modelData.yaw === "number" ? qsTr(" · facing %1°").arg(Math.round(modelData.yaw * 180 / Math.PI)) : qsTr(" · no facing"))
+                                    }
+                                    QGCButton {
+                                        text: _root._placeMode === "move" && _root._selPlace === modelData.id ? qsTr("Click map…") : qsTr("Move")
+                                        enabled: _root.places.canEdit && _root._originOk
+                                        onClicked: { _root._selPlace = modelData.id; _root._placeMode = "move"; _root._canvasMode = "map" }
+                                    }
+                                    QGCButton {
+                                        text: _root._placeMode === "face" && _root._selPlace === modelData.id ? qsTr("Click direction…") : qsTr("Facing")
+                                        enabled: _root.places.canEdit && _root._originOk
+                                        onClicked: { _root._selPlace = modelData.id; _root._placeMode = "face"; _root._canvasMode = "map" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    QGCLabel {
+                        visible: _root.places && _root.places.feedback.length > 0
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        font.pointSize: _small
+                        color: _root.places && _root.places.feedbackError ? "#FF8080" : "#C0C8D8"
+                        text: _root.places ? _root.places.feedback : ""
+                    }
+                }
+
                 // ======== Mission (later) ========
                 QGCLabel {
                     visible: _root._section === "mission"
@@ -578,6 +741,24 @@ Rectangle {
                         color: "transparent"; border.color: "#3A8DFF"; border.width: 2
                         x: mv ? (-mv.origin[0] / mv.resolution) * _root._mapScale - 5 : 0
                         y: mv ? (mv.height - (-mv.origin[1] / mv.resolution)) * _root._mapScale - 5 : 0
+                    }
+                    // Click on the map to add / move / set facing (only while a place mode is on)
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: _root._placeMode !== ""
+                        cursorShape: enabled ? Qt.CrossCursor : Qt.ArrowCursor
+                        onClicked: (m) => _root._mapClick(m.x / _root._mapScale, m.y / _root._mapScale)
+                    }
+                    Repeater {
+                        model: _root.places && recorder.mapView && _root.places.mapName === recorder.mapView.name && _root._originOk
+                               ? _root.places.places : []
+                        delegate: PXLABSPlaceMarker {
+                            place: modelData
+                            mapView: recorder.mapView
+                            pxScale: _root._mapScale
+                            selected: _root._selPlace === modelData.id
+                            onClicked: { _root._selPlace = modelData.id; _root._section = "places" }
+                        }
                     }
                 }
             }

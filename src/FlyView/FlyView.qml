@@ -90,6 +90,7 @@ Item {
                 z:              10000
                 recorder:       mainWindow.mappingRecorder
                 live:           mainWindow.mappingLive
+                places:         mainWindow.mappingPlaces
                 mapItem:        mapControl
                 pipMode:        mapControl.pipState.state === mapControl.pipState.pipState   // detached window = full (R10B)
                 topInset:       pipMode ? 0 : toolbar.height

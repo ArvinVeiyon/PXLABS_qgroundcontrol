@@ -166,5 +166,46 @@ class Mapping(unittest.TestCase):
         self.assertIn("not found on the companion", "".join(c.args[0] for c in err.write.call_args_list))
 
 
+class Places(unittest.TestCase):
+    def _put(self, stdin_bytes, name="house_map_v5"):
+        import io
+        seen = []
+        def fake_ssh(host, port, user, pw, cmd, **kw):
+            seen.append((cmd, kw.get("input_bytes")))
+            return (True, '{"ok":true,"count":1}', "", 0)
+        stdin = Mock(); stdin.buffer = io.BytesIO(stdin_bytes)
+        with patch.object(sys, "argv", ["cli", "companion", "map-places-put", "--name=" + name]), \
+             patch.object(sys, "stdin", stdin), \
+             patch.object(cli, "ssh_exec", side_effect=fake_ssh), \
+             patch.object(cli, "get_password", return_value="pw"), \
+             patch.object(cli, "load_config", return_value=cli._default_config()), \
+             patch.object(cli, "pick_companion_host", return_value=("127.0.0.1", "2222")):
+            rc = cli.main()
+        return rc, seen
+
+    def test_get_quotes_name(self):
+        rc, calls = run(["companion", "map-places-get", "--name=house_map_v5"])
+        self.assertEqual((rc, calls), (0, ["/home/roz/bin/rover-map places-get house_map_v5"]))
+
+    def test_get_bad_name_rejected(self):
+        for bad in ["", "a b", "$(id)", "../x", "-rf"]:
+            rc, calls = run(["companion", "map-places-get", "--name=" + bad])
+            self.assertEqual((rc, calls), (2, []), bad)
+
+    def test_put_sends_json_on_stdin(self):
+        doc = b'{"map":"house_map_v5","sha256":"ab","places":[{"id":"p1","name":"Kitchen","x":1,"y":2,"yaw":null}]}'
+        rc, seen = self._put(doc)
+        self.assertEqual(rc, 0)
+        self.assertEqual(seen[0][0], "/home/roz/bin/rover-map places-put house_map_v5")
+        import json
+        self.assertEqual(json.loads(seen[0][1])["places"][0]["name"], "Kitchen")
+
+    def test_put_rejects_wrong_map_bad_json_and_size(self):
+        for data in [b'{"map":"other","places":[]}', b'not json', b'[]', b'{"map":"house_map_v5"}',
+                     b'{"map":"house_map_v5","places":[],"x":"' + b"a" * (256 * 1024) + b'"}']:
+            rc, seen = self._put(data)
+            self.assertEqual((rc, seen), (2, []), data[:40])
+
+
 if __name__ == "__main__":
     unittest.main()
