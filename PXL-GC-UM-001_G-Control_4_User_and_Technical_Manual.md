@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | PXL-GC-UM-001 |
-| Revision | D (draft for operator review) |
+| Revision | E (draft for operator review) |
 | Date | 2026-12-24 |
 | Applies to | G-Control 4.0.0, tag `PXLABS-v4.0.0-rc8` (commit `9c29d0587`) and later local builds |
 | Base | QGroundControl 5.1.5 (tag `qgc-v5.1.5-base`) |
@@ -19,6 +19,7 @@
 | B | 2026-12-24 | §6.10: rover command names and behaviour from the companion reply (`2026-12-24_reply_start_sequence_and_nav_commands.md`); §13 open items updated. |
 | C | 2026-12-24 | HOLD button removed (operator: awkward); stop = RC mode switch or kill switch. Throttle-drop test renamed **AutoNav stop test** and defined (§2.5). Plan is kept after a stop, PX4 Mission style (operator decision); §9 withdrawn. |
 | D | 2026-12-24 | (commits `8c06d699a`, `019586570`) AutoNav controls built in G-Control (§6.9): path preview, Send, slide Start, STOP (plan kept), Cancel, keep-alive status stream. Rover side still not deployed. §6.7, §10, §12, §13 updated. |
+| E | 2026-12-24 | UI freeze with a saved map and live lidar: cause, fix (commit `61b3e7b24`) and rule (§10.6). New Procedure B2, relocalisation test (§6.4a), mandatory for every map. Mast-down rule (§2.7). Rover drawn at true size (`e985ff48e`). Troubleshooting, tests, acceptance and open items updated. |
 
 ---
 
@@ -76,7 +77,9 @@
 
 2.5.3 Record the result and the time to stop for each line. Repeat after any PX4 or companion update that touches AutoNav.
 
-2.5 **Installers are run by the operator only.** Builds are handed over with the install command; nobody installs on the operator's PC on their behalf.
+2.6 **Installers are run by the operator only.** Builds are handed over with the install command; nobody installs on the operator's PC on their behalf.
+
+2.7 **Mast DOWN for every indoor autonomous run** (operator decision 2026-12-24). The rover does not mark obstacles above about 0.40–0.46 m from the floor; Terra is 356 mm tall with the mast down and 687 mm with it up. G-Control does not ask for this yet (§13.19): check it by eye.
 
 ---
 
@@ -180,6 +183,8 @@ To return to flying, press **◀ Fly**.
 - pass the same spots twice where you can (helps the map builder close loops)
 - **finish where you started**
 
+> **NOTE** — Set the mast down before the drive and leave it down for the relocalisation recordings (§6.4a).
+
 6.3.4 Watch the recording window (it can be dragged and closed; the MAP REC chip reopens it). It shows elapsed time, recording size, free space, sensor health and a mini lidar view.
 
 > **CAUTION** — A red sensor row (`✗ Dead: …`) means a required sensor stopped. The recording continues but may be useless. Stop, find the cause, record again.
@@ -200,6 +205,41 @@ To return to flying, press **◀ Fly**.
 
 6.4.5 Expected at the end: `✓ <name> built: <n> nodes.`
 
+6.4.6 A new map is **not judged**. Do Procedure B2 before it is used for places, deployment or navigation.
+
+### 6.4a Procedure B2 — Relocalisation test (mandatory)
+
+6.4a.1 **Purpose.** Recording and building only make the map. This test proves that the rover can find its own position on it. It uses separate recordings, because replaying the mapping drive itself flatters the result.
+
+6.4a.2 **When.** After every new map, after a failed test, and when the room has changed (furniture moved). It is not needed before every drive.
+
+6.4a.3 **Before each recording**
+
+| # | Check |
+|---|---|
+| 1 | The map build has finished and no other recording runs. Recording is refused during a build. |
+| 2 | Mast down; room unchanged since the mapping drive. |
+| 3 | Rover at a **different place and heading** from the mapping start, with a view of the open room (not a blank wall or a close object). |
+| 4 | RC on, Manual, kill switch in reach. |
+
+6.4a.4 **Recording 1**
+1. In **Mapping**, set **Label** to `reloc_<map>_1`, for example `reloc_Indoor_House_1`.
+2. Press **Start mapping** and confirm. The same button is used for mapping and test recordings.
+3. Wait for `● Recording`, then hold still for 5 s.
+4. Drive slowly for 1–2 minutes, only through mapped areas, partly in the opposite direction to the mapping drive. There is no need to finish at the start point.
+5. Press **Stop & save**, confirm, and wait for `✓ Saved <size> GB, <time> min`.
+6. Leave the rover where it is until the file on the rover has been checked.
+
+6.4a.5 **Recording 2** — the same with label `reloc_<map>_2`, from a third place, facing roughly **opposite** to the mapping start.
+
+> **CAUTION** — If `✓ Saved` does not appear, or shows 0 GB or 0 min, stop and check before driving again. On 2026-12-24 a test recording never reached the rover. The likely cause (not proven) is that Start was pressed while a build was running.
+
+6.4a.6 Do **not** press **Build map** for these recordings.
+
+6.4a.7 The companion operator runs `tools/map_eval.sh` on ROZ-NAV2 (about 25 minutes). Keep the rover powered, still, and free of recordings and builds: the score depends on CPU load.
+
+6.4a.8 The operator decides on the pass from the accepted ratio, time to first fix, longest gap and position jumps. The pass ratio is not fixed yet (§13.15).
+
 ### 6.5 Procedure C — View and check a map
 
 6.5.1 **Maps → Saved maps on the rover** lists the maps. **Show all maps** also lists older experiments. Each row shows size, node count and the relocalisation check:
@@ -213,7 +253,7 @@ To return to flying, press **◀ Fly**.
 6.5.2 Press **View** on a map. G-Control downloads it once (up to 3 minutes the first time) and keeps a verified copy (§3.4). The map is shown in the Indoor tab and becomes the map used by the Fly View indoor map (§6.8).
 
 6.5.3 View options:
-- **Clean** — shows a filtered floor plan (floor blue, walls white). Small specks are removed, so small obstacles may be hidden. Untick to see the raw map.
+- **Clean** — shows a filtered floor plan (floor blue, walls white). Small specks are removed, so small obstacles may be hidden. Untick to see the raw map; the filter then does not run.
 - **Heading up** (Live view) — the rover's front always points up.
 - **Live** — live lidar around the rover, on odometry (drifts; display only).
 
@@ -448,11 +488,28 @@ Exit codes: 0 OK, 1 unknown map, 2 bad input, 3 ROZ-NAV2 not reachable; SSH erro
 | Qt | `E:\qgc-autonav-qt\6.11.1\msvc2022_64` |
 | Build | `cmake --build E:\g-control-build-5.1.5 --config Release --target G-Control` |
 | Test runtime | `E:\gc6-release\rc7-test\bin\G-Control.exe` (copy the built exe there) |
-| QML tests | `tools/tests/pxlabs_mapping/run_qml_tests.sh` (162 pass, rev D) |
+| QML tests | `tools/tests/pxlabs_mapping/run_qml_tests.sh` (189 pass, rev E) |
 | CLI tests | `python3 -m unittest test_pxlabs_mapping_cli` (31 pass) |
 | Bus harness | `tools/tests/pxlabs_bus_harness/run.sh` (mapping, 30 checks) and `run_nav.sh` (AutoNav Stop order + heartbeat, 14 checks) |
 | CLI build | PyInstaller with `tools/pxlabs_cli.spec`; copy `pxlabs_cli.exe` + `_internal` to `bin\tools\` |
 | Tags | `PXLABS-vX.Y.Z` releases, `PXLABS-vX.Y.Z-rcN` candidates; annotated; frozen once pushed |
+
+### 10.6 UI freeze of 2026-12-24 (fixed in `61b3e7b24`)
+
+| Item | Detail |
+|---|---|
+| Symptom | G-Control stopped responding about 15–20 s after start; one CPU core fully used |
+| Condition | a saved map loaded (it is reloaded at every start) and live lidar on |
+| Cause | Qt 6.11.1 defect: the buffer of Canvas `createImageData()` is subtracted from the JavaScript memory counter when freed, but never added. The counter goes below zero and every JavaScript allocation runs a full garbage collection. |
+| Effect | one lidar scan took about 2.2 s to decode at 5 scans/s, so the UI never caught up |
+| Fix | clean map drawn with `fillRect` runs; filter runs only when **Clean** is on; lidar decoding without per-character allocations |
+| Regression test | `test_zz_memory_counter_survives_clean_map` (fails on the old filter, passes on the new one) |
+| Runtime check | saved map + Clean + live lidar, 95 s: 19 of 19 checks responsive |
+| Affected | local builds with the clean map (from `e4573f4bb`) up to `e985ff48e` |
+
+> **CAUTION** — Do not use `createImageData()` in any G-Control QML file while the application is built with Qt 6.11.1.
+
+10.6.1 To diagnose a similar freeze, start G-Control with `QT_LOGGING_RULES=qt.qml.gc.allocatorStats.debug=true` and `QT_FORCE_STDERR_LOGGING=1`, and read `new unmanaged heap`. A value near 18446744073709551615 means the counter is below zero.
 
 ---
 
@@ -462,6 +519,9 @@ Exit codes: 0 OK, 1 unknown map, 2 bad input, 3 ROZ-NAV2 not reachable; SSH erro
 |---|---|---|
 | G-Control does not open | an instance is still starting (≈2.5 min) or hidden | wait; check Task Manager for one `G-Control.exe`; do not start a second |
 | Video missing, link up | `streamEnabled=false` | close G-Control, set it `true` in the settings file, reopen |
+| G-Control freezes about 15–20 s after start | build older than `61b3e7b24` with a saved map loaded (§10.6) | use the fixed build. Workaround: close G-Control, set `pxlabs_fly_indoor_mapview=` (empty) in the settings file, do not press **Maps → View** |
+| `no Qt platform plugin could be initialized` | the runtime folder was copied to another location | start G-Control from its original folder |
+| **Start mapping** refused or not available | a map build is running | wait for the end of the build (§6.4.3) |
 | `Comp` grey/red, Indoor says companion not reachable | WFB link or SSH address | check the link chips and Settings → PXLABS (§4.1) |
 | Sensor row `not measured` after reconnect | status not refreshed | press **Check status** |
 | `✗ Dead:` sensor during recording | sensor or its driver stopped on the rover | stop and save, fix, record again |
@@ -483,6 +543,8 @@ Exit codes: 0 OK, 1 unknown map, 2 bad input, 3 ROZ-NAV2 not reachable; SSH erro
 | 12.4 | Record a short drive (Procedure A), Stop & save | `✓ Saved …` | ☐ |
 | 12.5 | Build it (Procedure B) | `✓ <name> built: <n> nodes` | ☐ |
 | 12.6 | Maps → View; Clean on/off | floor plan and raw map both correct | ☐ |
+| 12.19 | Saved map open, Clean on, live lidar on, 2 minutes | G-Control stays responsive | ☐ |
+| 12.20 | Relocalisation test (Procedure B2), two recordings | both `✓ Saved`; companion confirms both files | ☐ |
 | 12.7 | Add, move, face, rename, delete a place; reopen G-Control | places kept (stored on the rover) | ☐ |
 | 12.8 | Create a mission with 3 steps and waits; reopen G-Control | mission kept; route drawn in Indoor and Fly View | ☐ |
 | 12.9 | Fly View, rover with no GPS fix, Map = Auto | indoor map after ~5 s | ☐ |
@@ -516,3 +578,9 @@ Exit codes: 0 OK, 1 unknown map, 2 bad input, 3 ROZ-NAV2 not reachable; SSH erro
 | 13.9 | RGB-D 3D view from a real moving mapping drive | companion |
 | 13.10 | RC8 installer | G-Control, after runtime acceptance |
 | 13.12 | **Move to MAVLink (to plan, operator 2026-12-24):** AutoNav (preview, Send, Start, STOP, Cancel, status/keep-alive) and the other functions that use SSH today (mapping, places, missions, camera, WFB tools), so that everything runs over the one vehicle link. SSH stays only as a maintenance path. | G-Control + companion |
+| 13.15 | Pass ratio for the relocalisation test: 0.90 suggested, reference map v4 scored 0.95 | operator decision |
+| 13.16 | After **Stop & save**, verify the recording on the rover (folder, size, duration) before reporting success | G-Control |
+| 13.17 | Relocalisation recording as a guided step after the build; map status `built / reloc recorded / passed / failed` | G-Control |
+| 13.18 | Log of every companion command with time and result | G-Control + companion |
+| 13.19 | "Mast DOWN?" check before Start for indoor AutoNav | G-Control |
+| 13.20 | Map `Indoor_House`: two relocalisation recordings accepted 2026-12-24; evaluation running, **not judged yet** | companion + operator |
