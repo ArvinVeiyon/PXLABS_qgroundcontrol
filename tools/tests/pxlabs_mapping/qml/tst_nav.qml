@@ -429,7 +429,29 @@ TestCase {
         nav.stop()
         compare(Pxlabs.count("nav-stop"), 1)
         feed(st("waiting_start", { plan_loaded: true, stop_seq: 6, plan: { kind: "goto", plan_id: "a" } }))
-        compare(nav.unresolvedStopSeq, -1)               // a later stop: the late Start would be refused
+        compare(nav.unresolvedStopSeq, null)             // counter changed: the late Start would be refused
         verify(!nav.possibleMotion)
+    }
+    function test_stop_seq_is_opaque_any_change_settles() {
+        connect("waiting_start", { plan_loaded: true, stop_seq: 900, plan: { kind: "goto", plan_id: "a" } })
+        nav.start(nav.startGuard())
+        Pxlabs.last("nav-start").killed()
+        wait(120)
+        feed(st("waiting_start", { plan_loaded: true, stop_seq: 12, plan: { kind: "goto", plan_id: "a" } }))   // restart: smaller value
+        compare(nav.unresolvedStopSeq, null)
+    }
+    function test_native_watch_line_with_hb_field() {
+        nav.wanted = true
+        const s0 = stream()
+        const o = JSON.parse(st("idle")); o.hb = s0.sent[s0.sent.length - 1]
+        s0.line(JSON.stringify(o))
+        verify(nav.fresh)
+    }
+    function test_sent_plan_id_from_load_reply() {
+        connect("idle")
+        previewOk()
+        nav.sendGoto("m1", { x: 1, y: 2, place: "", name: "" })
+        Pxlabs.last("nav-goto-load").ok('{"ok":true,"accepted":true,"plan_id":"p1-bba059b2","steps":1}')
+        compare(nav.sentPlanId, "p1-bba059b2")
     }
 }

@@ -64,10 +64,10 @@ Item {
     onDrivingChanged: if (driving) possibleMotion = true
     readonly property bool motionUnknown: wanted && !fresh && (possibleMotion || outcomeUnknown)
     // The floating Fly View STOP: from Start dispatch through any uncertainty.
-    readonly property bool showStop: wanted && (driving || possibleMotion || motionUnknown || stopping || starting || unresolvedStopSeq >= 0)
+    readonly property bool showStop: wanted && (driving || possibleMotion || motionUnknown || stopping || starting || unresolvedStopSeq !== null)
     // stop_seq a Start carried whose outcome is UNKNOWN (-1 = none). Until the rover shows a later
     // stop, that Start may still arrive and drive: keep STOP up and say so.
-    property int    unresolvedStopSeq: -1
+    property var    unresolvedStopSeq: null
     // Effective plan on the ROVER (what Start would run): a loaded plan wins over a kept job
     // when their ids differ (re-target loaded before a stop, contract).
     readonly property bool newPlanOverJob: plan !== null && job !== null && plan.plan_id !== undefined &&
@@ -184,7 +184,13 @@ Item {
             _echoId = typeof t === "number" ? parseInt(o.hb) : 0
             return
         }
-        // A status counts only right after the echo of a RECENT beat of this session.
+        // rover-map nav-watch (native) carries the echo inside the status line: {"hb":"<id>", ...}.
+        if (typeof o.hb === "string") {
+            const t2 = _beatSent[o.hb]
+            _echoSentMs = typeof t2 === "number" ? t2 : 0
+            _echoId = typeof t2 === "number" ? parseInt(o.hb) : 0
+        }
+        // A status counts only right after (or with) the echo of a RECENT beat of this session.
         const polledMs = _echoSentMs, polledId = _echoId
         _echoSentMs = 0; _echoId = 0
         const age = _clock() - polledMs
@@ -194,9 +200,10 @@ Item {
             // Clears only from a poll whose beat went out AFTER the Start was answered (beat order).
             // An unresolved Start (outcome unknown) is settled only by a LATER stop on the rover:
             // its stop counter moved past the one the Start carried, so the rover refuses it (R14E-1).
-            if (unresolvedStopSeq >= 0 && typeof o.stop_seq === "number" && o.stop_seq > unresolvedStopSeq)
-                unresolvedStopSeq = -1
-            if (o.state !== "running" && o.state !== "waiting" && !_startReq && unresolvedStopSeq < 0 &&
+            // stop_seq is opaque (random start per manager run): compare for equality only.
+            if (unresolvedStopSeq !== null && typeof o.stop_seq === "number" && o.stop_seq !== unresolvedStopSeq)
+                unresolvedStopSeq = null
+            if (o.state !== "running" && o.state !== "waiting" && !_startReq && unresolvedStopSeq === null &&
                     polledId > _motionClearAfterBeat && age < staleMs)
                 possibleMotion = false
             status = o
@@ -356,7 +363,8 @@ Item {
             const o = _nav._reply(req.output)
             if (o && o.ok === true && o.accepted === true) {
                 _nav.sentKey = key
-                _nav.sentPlanId = o.status && o.status.plan && typeof o.status.plan.plan_id === "string" ? o.status.plan.plan_id : ""
+                _nav.sentPlanId = typeof o.plan_id === "string" ? o.plan_id
+                                : o.status && o.status.plan && typeof o.status.plan.plan_id === "string" ? o.status.plan.plan_id : ""
                 _nav._applyReplyStatus(o)
                 _nav._say(qsTr("✓ Sent: %1. Arm in Manual, switch to AutoNav, then slide Start.").arg(label), false)
             } else {
@@ -378,7 +386,7 @@ Item {
         const r = []
         if (!wanted) { r.push(qsTr("No ground rover connected")); return r }
         if (!fresh) { r.push(managerError.length ? qsTr("Rover nav: %1").arg(managerError) : qsTr("No nav status from the rover")); return r }
-        if (unresolvedStopSeq >= 0) { r.push(qsTr("Last Start outcome unknown: press STOP first (it settles the old Start)")); return r }
+        if (unresolvedStopSeq !== null) { r.push(qsTr("Last Start outcome unknown: press STOP first (it settles the old Start)")); return r }
         if (startGuard() === null) r.push(qsTr("Rover nav manager has no start guard (plan_id + stop_seq): update the companion"))
         if (!planLoaded) r.push(qsTr("Nothing loaded: preview and Send a plan first"))
         const retarget = navState === "running" && plan !== null && plan.kind === "goto" && job !== null && job.kind === "goto" && newPlanOverJob
@@ -513,7 +521,7 @@ Item {
     function statusLine() {
         if (!wanted) return qsTr("No ground rover")
         if (motionUnknown) return qsTr("⚠ NO STATUS — rover may still be moving. Watch it; STOP or RC if unsure.")
-        if (unresolvedStopSeq >= 0) return qsTr("⚠ Start outcome unknown: it may still arrive. Press STOP to settle it.")
+        if (unresolvedStopSeq !== null) return qsTr("⚠ Start outcome unknown: it may still arrive. Press STOP to settle it.")
         if (!fresh) return managerError.length ? qsTr("Rover nav: %1").arg(managerError)
                          : watchError.length ? watchError : qsTr("Waiting for nav status…")
         let s = stateText(navState)

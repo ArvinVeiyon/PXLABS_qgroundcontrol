@@ -509,7 +509,7 @@ Item {
                 wrapMode: Text.WordWrap
                 font.pointSize: ScreenTools.smallFontPointSize
                 text: qsTr("Rover: ") + goPanel.nv.statusLine()
-                color: goPanel.nv.motionUnknown || goPanel.nv.unresolvedStopSeq >= 0 ? "#FF9090"
+                color: goPanel.nv.motionUnknown || goPanel.nv.unresolvedStopSeq !== null ? "#FF9090"
                      : !goPanel.nv.fresh ? "#8090A8"
                      : goPanel.nv.driving ? "#7CFFB0"
                      : (goPanel.nv.navState === "stopped" || goPanel.nv.navState === "holding" ||
