@@ -8,7 +8,7 @@ import QGroundControl.PXLABS
 Item {
     id: _root
     QGCPalette { id: qgcPal }
-    implicitWidth: [pxMapRecChip, pxAirChip, pxWfbLinkChip, pxConnChip, pxAirTxChip, pxLabsChip]
+    implicitWidth: [pxMapRecChip, pxTrkChip, pxAirChip, pxWfbLinkChip, pxConnChip, pxAirTxChip, pxLabsChip]
                    .reduce((width, chip) => width + chip.width + chip.anchors.rightMargin, 0)
     // PXLABS: Air-TX temp state (companion only — relay is a passive receiver, no heat concern)
     property string _pxWifiTemp:     "—"
@@ -110,7 +110,7 @@ Item {
         readonly property var   rec:   mainWindow.mappingRecorder
         readonly property bool  shown: rec !== null && rec !== undefined && rec.showChip
         visible:                shown
-        anchors.right:          pxAirChip.left
+        anchors.right:          pxTrkChip.left
         anchors.rightMargin:    shown ? ScreenTools.defaultFontPixelWidth * 0.6 : 0
         anchors.verticalCenter: parent.verticalCenter
         height:                 ScreenTools.defaultFontPixelHeight * 2.0
@@ -150,6 +150,86 @@ Item {
                     // Opening the window is local; switching view respects navigation blocks.
                     if (mainWindow.allowViewSwitch()) mainWindow.showFlyView()
                 }
+            }
+        }
+    }
+
+    //-- PXLABS: antenna tracker status (read only). Click opens Tracker Station, where all control stays.
+    Rectangle {
+        id:                     pxTrkChip
+        z:                      20
+        readonly property string st: PxlabsTracker.state
+        readonly property bool   good: st === "TRACKING"
+        readonly property bool   idle: st === "READY"
+        function label() {
+            if (!PxlabsTracker.live) return qsTr("TRK OFF")
+            let t = good ? qsTr("TRK") : idle ? qsTr("TRK READY")
+                  : st === "NEEDS_ZERO" ? qsTr("TRK SET ZERO") : st === "NEEDS_HOME" ? qsTr("TRK SET HOME")
+                  : st === "NEEDS_ALIGN" ? qsTr("TRK SET NORTH") : st === "TRACKING_SIGNAL" ? qsTr("TRK SIGNAL")
+                  : st === "SEARCHING" ? qsTr("TRK SEARCH") : st === "HOLD_NO_LINK" ? qsTr("TRK HOLD") : "TRK " + st
+            if (!isNaN(PxlabsTracker.bearing))  t += " " + (Math.round(PxlabsTracker.bearing) % 360) + "°"
+            if (!isNaN(PxlabsTracker.distance)) t += " " + (PxlabsTracker.distance < 1000 ? Math.round(PxlabsTracker.distance) + " m"
+                                                                                       : (PxlabsTracker.distance / 1000).toFixed(1) + " km")
+            return t
+        }
+        anchors.right:          pxAirChip.left
+        anchors.rightMargin:    ScreenTools.defaultFontPixelWidth * 0.6
+        anchors.verticalCenter: parent.verticalCenter
+        height:                 ScreenTools.defaultFontPixelHeight * 2.0
+        width:                  pxTrkRow.implicitWidth + ScreenTools.defaultFontPixelWidth * 2.4
+        radius:                 height * 0.3
+        color:                  qgcPal.toolbarBackground
+        border.color:           qgcPal.text
+        border.width:           1
+        opacity:                0.92
+
+        RowLayout {
+            id:               pxTrkRow
+            anchors.centerIn: parent
+            spacing:          ScreenTools.defaultFontPixelWidth * 0.3
+
+            QGCLabel {
+                text:           "●"
+                font.pointSize: ScreenTools.defaultFontPointSize
+                color:          !PxlabsTracker.live ? qgcPal.colorGrey
+                                : pxTrkChip.good || pxTrkChip.idle ? qgcPal.colorGreen : qgcPal.colorOrange
+            }
+            QGCLabel {
+                text:           pxTrkChip.label()
+                color:          qgcPal.text
+                font.pointSize: ScreenTools.defaultFontPointSize
+                font.bold:      true
+            }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            cursorShape:  Qt.PointingHandCursor
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            // Left click opens the app; right click selects which app to open.
+            onClicked: (mouse) => {
+                if (mouse.button === Qt.RightButton) pxTrkFileDialog.openForLoad()
+                else pxTrkChip.launch()
+            }
+        }
+
+        function launch() {
+            const err = PxlabsTracker.launchStation()
+            if (err.length) {
+                QGroundControl.showMessageDialog(_root, qsTr("Antenna tracker"), err + "\n\n" + qsTr("Select the app now?"),
+                                                 Dialog.Yes | Dialog.No, function() { pxTrkFileDialog.openForLoad() })
+            }
+        }
+
+        QGCFileDialog {
+            id:          pxTrkFileDialog
+            title:       qsTr("Select the Tracker Station app")
+            nameFilters: [qsTr("Tracker Station (*.exe *.bat *.py)")]
+            onAcceptedForLoad: (file) => {
+                close()
+                const err = PxlabsTracker.setStationApp(file)
+                if (err.length) QGroundControl.showMessageDialog(_root, qsTr("Antenna tracker"), err)
+                else pxTrkChip.launch()
             }
         }
     }

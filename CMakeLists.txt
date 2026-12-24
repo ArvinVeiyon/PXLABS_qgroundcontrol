@@ -433,6 +433,8 @@ if(WIN32 AND QGC_APP_NAME STREQUAL "G-Control")
     install(PROGRAMS "${PXLABS_HELPERS}/pxlabs_cli.exe" DESTINATION bin/tools)
     install(DIRECTORY "${PXLABS_HELPERS}/_internal" DESTINATION bin/tools)
     install(DIRECTORY "${PXLABS_HELPERS}/wfb-link-monitor" DESTINATION bin/tools)
+    # Drop-in folder for the antenna tracker app (opened by the TRK toolbar chip).
+    install(FILES "${CMAKE_SOURCE_DIR}/deploy/windows/tracker-station/README.txt" DESTINATION bin/tools/tracker-station)
 endif()
 include(Install)
 

@@ -1,6 +1,7 @@
 #include "QGCApplication.h"
 #include "PXLABSApi.h"
 #include "PXLABSLinkMonitor.h"
+#include "PXLABSTrackerLink.h"
 #include <QtQml/qqml.h>
 
 #include <QtCore/QEvent>
@@ -108,6 +109,7 @@ QGCApplication::QGCApplication(int& argc, char* argv[], const QGCCommandLinePars
     qmlRegisterUncreatableType<PXLABSStream>       ("QGroundControl.PXLABS", 1, 0, "PXLABSStream",        QStringLiteral("Returned by Pxlabs.companion.mapLive()"));
     // PXLABS live WFB link health (toolbar chip) — direct TCP to the relay 8103 JSON feed
     (void) qmlRegisterSingletonType<PXLABSLinkMonitor>("QGroundControl.PXLABS", 1, 0, "PxlabsLink", [](QQmlEngine *, QJSEngine *) { return new PXLABSLinkMonitor(); });
+    (void) qmlRegisterSingletonType<PXLABSTrackerLink>("QGroundControl.PXLABS", 1, 0, "PxlabsTracker", [](QQmlEngine *, QJSEngine *) { return new PXLABSTrackerLink(); });
     setDesktopFileName(QGC_PACKAGE_NAME);
 #ifdef Q_OS_WIN
     setOrganizationName(QStringLiteral("PXLABS"));
