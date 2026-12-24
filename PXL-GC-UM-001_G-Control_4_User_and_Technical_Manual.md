@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Document | PXL-GC-UM-001 |
-| Revision | F (draft for operator review) |
-| Date | 2026-12-24 |
+| Revision | G (draft for operator review) |
+| Date | 2026-12-25 |
 | Applies to | G-Control 4.0.0, tag `PXLABS-v4.0.0-rc8` (commit `9c29d0587`) and later local builds |
 | Base | QGroundControl 5.1.5 (tag `qgc-v5.1.5-base`) |
 | Source | `E:\g-control-5.1.5` (branch `feature/g-control-5.1.5`); GitHub `ArvinVeiyon/PXLABS_qgroundcontrol`, branch `feature/PXLABS-qgc-v5.1.5-migration` |
@@ -21,6 +21,7 @@
 | D | 2026-12-24 | (commits `8c06d699a`, `019586570`) AutoNav controls built in G-Control (§6.9): path preview, Send, slide Start, STOP (plan kept), Cancel, keep-alive status stream. Rover side still not deployed. §6.7, §10, §12, §13 updated. |
 | E | 2026-12-24 | UI freeze with a saved map and live lidar: cause, fix (commit `61b3e7b24`) and rule (§10.6). New Procedure B2, relocalisation test (§6.4a), mandatory for every map. Mast-down rule (§2.7). Rover drawn at true size (`e985ff48e`). Troubleshooting, tests, acceptance and open items updated. |
 | F | 2026-12-24 | Relocalisation pass rule fixed by the operator (§6.4a.8). Start blocked and rover marker hidden until the rover reports `localised` (`3165730c8`, §6.9.6). Rover box, map start label and position reasons on the saved map (`8765237bd`, §6.5.3). Separate `Live lidar on` tick removed: **Live** alone starts the live view (§6.5.3). Antenna tracker chip `TRK` (`e4b943d75`, §5.2a). Result of `Indoor_House` recorded (§13.20). |
+| G | 2026-12-25 | Live rover position and lidar on the saved map, without AutoNav (`443b60d7e`, §6.8.4). One map view, Live button removed (§6.5.3). Indoor / Outdoor drive choice, Outdoor disabled (§6.9.1). Test recordings can no longer be built as maps. Position display (display only) running on the rover since 2026-12-25; status, tests and open items updated. |
 
 ---
 
@@ -41,8 +42,8 @@
 | Named places (stored on the rover) | rover | Built, operator-checked (5 places on `house_map_v5`) |
 | Mission editor | rover | Built (stored on this PC); runs from the AutoNav panel |
 | AutoNav panel: Go here / Mission, preview, Send, Start, STOP, Cancel | rover | Built in G-Control — **rover side not deployed** (§6.9) |
-| Rover localisation on a saved map (`map_pose`) | rover | Not available (companion) |
-| Autonomous drive (companion `rover_nav_manager`) | rover | Built offline, **not deployed** — see §6.10 |
+| Live rover position on a saved map (`position` line) | rover | Working, operator-checked parked 2026-12-25; drive check pending (§6.8.4) |
+| Autonomous drive (companion `rover_nav_manager`) | rover | **Locked**: runs in display-only mode and refuses every Start — see §6.10 |
 | Outdoor AutoNav | rover | Design agreed (§7), not built |
 
 > **WARNING** — The AutoNav **Start** slide (§6.9) can make the rover drive once the companion's nav manager is deployed. Until then the rover answers `nav manager not running` and nothing moves. Do not arm in AutoNav before the AutoNav stop test (§2.5) has passed with the wheels off the ground.
@@ -323,11 +324,26 @@ The mapping recording itself never counts. The operator still gives the final ye
 
 6.8.2 Indoor map controls: map name (saved map opened in §6.5.2; live lidar drawn on it, no separate Live button), **Clean**, **Fit**. Drag to pan, mouse wheel to zoom. Places and the draft route are shown.
 
-6.8.3 The amber note line under the buttons always says what the picture is, for example: `Rover position on this map not available (relocalisation not running) · reference picture only`. Read it — **without relocalisation the rover is not drawn on the saved map.**
+6.8.3 The line under the buttons always says what the picture is. Amber means: do not rely on the rover's place on the map.
+
+6.8.4 **Rover position on the map.** The rover finds its position by matching camera and lidar with the saved map. AutoNav is not needed; it works in Manual.
+
+| Picture | Line | Meaning |
+|---|---|---|
+| Green rover, red lidar points on the map | `✓ Rover position matches <map>` | confirmed match on exactly this map |
+| Grey rover, grey points | `⚠ Position estimated from the wheels, last map match N s ago` | no recent match; Start blocked |
+| No rover; lidar in the small window `Lidar now` | `⚠ Rover not shown: <reason>` | searching, lost, or another map |
+
+- Red points must lie on the walls. If they do not, stop and do not use AutoNav.
+- The rover is drawn only on the map it uses (name **and** version). A wrong map stays without a rover. Checked offline with `house_map_v4`, an older map of the same house.
+- The small panel (video and map swapped) shows the same map, whole.
+- The position function is started on the companion: `rover-map loc-start <map>`, stopped with `rover-map loc-stop`. It does not start by itself after a reboot. Recording is refused while it runs. A G-Control button is planned.
+
+> **NOTE** — The first position takes about 10–60 s, sometimes only after driving a little. The ESCs must be powered (wheel odometry).
 
 ### 6.9 Procedure G — AutoNav panel (Go here / Mission)
 
-6.9.1 **Where:** Fly View → Map: Indoor (or Auto without GPS) → saved map view. The panel is on the left. It appears for a **ground rover** only.
+6.9.1 **Drive: Indoor / Outdoor** is the operator's choice; the rover never switches by itself. Outdoor is disabled at this revision. It is not the **Map** button, which changes the picture only. **Where:** Fly View → Map: Indoor (or Auto without GPS) → saved map view. The panel is on the left. It appears for a **ground rover** only.
 
 6.9.2 **Status line** (`Rover: …`) — from the rover's nav manager, refreshed about once a second. This stream is also the rover's **keep-alive**: if G-Control closes, hangs or loses the link, the rover holds after 5 s (`holding`, `G-Control link lost`). Typical lines:
 
@@ -552,7 +568,7 @@ Exit codes: 0 OK, 1 unknown map, 2 bad input, 3 ROZ-NAV2 not reachable; SSH erro
 | `Map file … is missing on this PC` | local cache cleared | Indoor → Maps → **View** again |
 | Saved map off-centre in Fly View | window resized after you moved the map | press **Fit** |
 | Places tab read-only | places could not be read for this map | **Retry**; check the companion link |
-| Rover not drawn on the saved map | no relocalisation yet (companion) | expected at this revision |
+| Rover not drawn on the saved map | position function not running, still searching, or another map open | read the amber line; start the function (§6.8.4); drive a little in Manual |
 | Mission tab read-only | stored mission data damaged | **Discard bad data (keep valid missions)** |
 
 ---
@@ -572,6 +588,10 @@ Exit codes: 0 OK, 1 unknown map, 2 bad input, 3 ROZ-NAV2 not reachable; SSH erro
 | 12.21 | `TRK` chip, tracker bridge not running | grey `TRK OFF`; click opens Tracker Station; right-click opens the file selection | ☐ |
 | 12.22 | `TRK` chip, tracker bridge running | same state, bearing and distance as Tracker Station | ☐ |
 | 12.23 | AutoNav Start before the rover has found its position (companion update deployed) | Start not available: `Rover position not found on this map yet`; rover not drawn on the map | ☐ |
+| 12.24 | Position function running, rover parked on its map | green rover at its real place, red points on the walls | ☐ |
+| 12.25 | Drive slowly in Manual through a doorway | rover on the map moves the same way; points stay on the walls | ☐ |
+| 12.26 | Open another map while the function runs | no rover; `rover uses the map <name>` | ☐ |
+| 12.27 | Swap video and map, swap back | small panel shows the whole map; big map keeps zoom and place | ☐ |
 | 12.7 | Add, move, face, rename, delete a place; reopen G-Control | places kept (stored on the rover) | ☐ |
 | 12.8 | Create a mission with 3 steps and waits; reopen G-Control | mission kept; route drawn in Indoor and Fly View | ☐ |
 | 12.9 | Fly View, rover with no GPS fix, Map = Auto | indoor map after ~5 s | ☐ |
@@ -591,7 +611,7 @@ Exit codes: 0 OK, 1 unknown map, 2 bad input, 3 ROZ-NAV2 not reachable; SSH erro
 
 | # | Item | Owner |
 |---|---|---|
-| 13.1 | Relocalisation / `map_pose`: rover not shown on saved maps | companion |
+| 13.1 | Live position: check while driving in Manual; button to start / stop it from G-Control | operator, G-Control |
 | 13.2 | Rover nav manager + map-frame Nav2 + motion permit: built offline, deploy needs operator go after mapping drive, reloc pass rule and wheels-off tests | companion + operator |
 | 13.3 | AutoNav panel built (rev D); needs the evening bench test with the rover (§12.10–12.18) | operator |
 | 13.11 | Keep the plan after a stop, `nav-stop`, Start guard (`stop_seq` + `plan_id`): done by the companion (offline, `ee41761`) | — |
@@ -606,7 +626,10 @@ Exit codes: 0 OK, 1 unknown map, 2 bad input, 3 ROZ-NAV2 not reachable; SSH erro
 | 13.10 | RC8 installer | G-Control, after runtime acceptance |
 | 13.12 | **Move to MAVLink (to plan, operator 2026-12-24):** AutoNav (preview, Send, Start, STOP, Cancel, status/keep-alive) and the other functions that use SSH today (mapping, places, missions, camera, WFB tools), so that everything runs over the one vehicle link. SSH stays only as a maintenance path. | G-Control + companion |
 | 13.15 | Pass rule for the relocalisation test: decided 2026-12-24 (§6.4a.8). Rover command that stores the result per recording is still to be built | companion |
-| 13.21 | Rover side of the `localised` check (`ros2_ws` `5540961`) is not deployed. Until then this G-Control offers no Start | operator go |
+| 13.21 | Rover nav manager runs display-only (`ros2_ws` `744dde6`): no Start possible | operator go |
+| 13.22 | Panel reports `no start guard (plan_id + stop_seq)` with the running manager: cause to be confirmed, must be solved before any drive test | companion |
+| 13.23 | Create a map from G-Control alone: automatic cleaning, drawing of blocked areas, guided test drives, operator's final yes | G-Control + companion |
+| 13.24 | First video picture came about 4 minutes after opening once (2026-12-25); cause not confirmed | G-Control + companion |
 | 13.22 | 🔴 "Do not enter" areas on `Indoor_House_nocrop`: glass balcony door and the bureaus. **No indoor AutoNav on the floor before they exist and Start is refused without them** | companion, then G-Control + operator |
 | 13.23 | Manual drive with live matching 2026-12-25: 394 of 394 frames after the first match, 18.5 m, three rooms; one position jump at the upper doorway, cause unknown, one slow repeat wanted | operator + companion |
 | 13.16 | After **Stop & save**, verify the recording on the rover (folder, size, duration) before reporting success | G-Control |
