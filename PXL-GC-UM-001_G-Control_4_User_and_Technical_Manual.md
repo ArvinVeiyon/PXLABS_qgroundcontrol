@@ -18,7 +18,7 @@
 | A | 2026-12-24 | First issue. Common manual for G-Control 4; Indoor chapter (§6) written in full. Outdoor AutoNav (§7) recorded as agreed design, not built. |
 | B | 2026-12-24 | §6.10: rover command names and behaviour from the companion reply (`2026-12-24_reply_start_sequence_and_nav_commands.md`); §13 open items updated. |
 | C | 2026-12-24 | HOLD button removed (operator: awkward); stop = RC mode switch or kill switch. Throttle-drop test renamed **AutoNav stop test** and defined (§2.5). Plan is kept after a stop, PX4 Mission style (operator decision); §9 withdrawn. |
-| D | 2026-12-24 | AutoNav controls built in G-Control (§6.9): path preview, Send, slide Start, STOP (plan kept), Cancel, keep-alive status stream. Rover side still not deployed. §6.7, §10, §12, §13 updated. |
+| D | 2026-12-24 | (commits `8c06d699a`, `019586570`) AutoNav controls built in G-Control (§6.9): path preview, Send, slide Start, STOP (plan kept), Cancel, keep-alive status stream. Rover side still not deployed. §6.7, §10, §12, §13 updated. |
 
 ---
 
@@ -296,7 +296,7 @@ To return to flying, press **◀ Fly**.
 
 6.9.7 **■ STOP** — always available while a ground rover is connected. The rover stops at once and **keeps the plan**; slide Start to continue. Pressing it twice is harmless. G-Control sends it ahead of anything else; a Start still waiting to be sent is dropped. While the rover drives, or when its status is lost after driving, a red **■ AutoNav STOP** button also appears at the bottom centre of Fly View in every map view (also outdoor and picture-in-picture).
 
-6.9.7a The Start slide names the plan **on the rover** (`Slide to START <name>`, `Slide to CONTINUE <name> (step n)`). If that is not the goal or mission selected in the panel, an amber line says so: Send the selection first. Each Start carries the plan id and the stop counter G-Control showed; the rover refuses a Start that a later Stop or another plan made stale *(rover side requested 2026-12-24, not yet built)*.
+6.9.7a The Start slide names the plan **on the rover** (`Slide to START <name>`, `Slide to CONTINUE <name> (step n)`). If that is not the goal or mission selected in the panel, an amber line says so: Send the selection first. Each Start carries the plan id and the stop counter G-Control showed; the rover refuses a Start that a later Stop or another plan made stale (`stale_start`, `plan_changed`; companion ros2_ws `ee41761`, built offline, not deployed). The stop counter starts at a random value each time the nav manager starts, so a Start from before a restart can never match. Without these two values from the rover, G-Control does not offer Start. If a Start gets no answer, the status line says `⚠ Start outcome unknown … Press STOP to settle it` and Start stays blocked until the rover's stop counter changes.
 
 6.9.8 **Cancel plan** — the rover stops and the plan is **dropped**.
 
@@ -322,7 +322,7 @@ To return to flying, press **◀ Fly**.
 
 6.10.2 Setup is the same as PX4 Mission mode (plan and send in Manual, disarmed). One difference on purpose: in PX4, entering Mission mode starts the route at once; here entering AutoNav does not — only the Start slide does. As in PX4, a stopped plan stays loaded and can be continued.
 
-6.10.3 **Rover side (companion `rover_nav_manager`, ros2_ws `1e3a4ab`, companion `a2afd5d`)** — built and tested offline, **not deployed on the rover**:
+6.10.3 **Rover side (companion `rover_nav_manager`, ros2_ws `ee41761`, companion `4d6f8cd`)** — built and tested offline, **not deployed on the rover**:
 
 | Command | Effect | Moves the rover? |
 |---|---|---|
@@ -505,7 +505,9 @@ Exit codes: 0 OK, 1 unknown map, 2 bad input, 3 ROZ-NAV2 not reachable; SSH erro
 | 13.1 | Relocalisation / `map_pose`: rover not shown on saved maps | companion |
 | 13.2 | Rover nav manager + map-frame Nav2 + motion permit: built offline, deploy needs operator go after mapping drive, reloc pass rule and wheels-off tests | companion + operator |
 | 13.3 | AutoNav panel built (rev D); needs the evening bench test with the rover (§12.10–12.18) | operator |
-| 13.11 | Keep the plan after a stop + `nav-stop`: done by the companion (offline, `1e3a4ab`) | — |
+| 13.11 | Keep the plan after a stop, `nav-stop`, Start guard (`stop_seq` + `plan_id`): done by the companion (offline, `ee41761`) | — |
+| 13.13 | Status stream: switch to the companion's native `rover-map nav-watch` once its lines echo the beat number (`"hb"`); G-Control already accepts it | companion, then G-Control |
+| 13.14 | Indoor position accuracy: the rover refuses Start above `eph` 3.0 m; indoor value unknown until measured | operator decision |
 | 13.4 | AutoNav stop test (§2.5), wheels off | operator + companion |
 | 13.5 | Outdoor safety tests: RC loss, kill switch, standoff | operator |
 | 13.6 | Speed / time limits confirmed by the operator | operator |
