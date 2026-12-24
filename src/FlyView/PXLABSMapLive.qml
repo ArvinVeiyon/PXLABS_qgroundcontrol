@@ -31,6 +31,42 @@ Item {
     readonly property var defaultMount: ({ x: 0.331, y: 0.048, yaw: -Math.PI / 2 })
     property var    mount:     defaultMount
 
+    // Rover footprint around base_link, metres. Terra measured 2026-12-24 (Vinoth): 719 x 405 mm incl.
+    // bumper, 356 mm tall (687 mm mast up). base_link assumed at the body centre until the companion
+    // reports the real offset: a "footprint":{front,rear,left,right[,pad]} in the scan overrides it.
+    // pad = safety margin drawn as a dashed outline (decision pending: 30 or 50 mm).
+    readonly property var defaultFootprint: ({ front: 0.3595, rear: 0.3595, left: 0.2025, right: 0.2025, pad: 0.05 })
+    property var    footprint: defaultFootprint
+
+    // Draws the rover to scale on a canvas already translated to base_link and rotated so the
+    // rover's front points to screen up. k = screen px per metre; ok = pose valid (colour).
+    function drawRover(ctx, k, ok) {
+        const f = footprint || defaultFootprint
+        const L = -f.left * k, R = f.right * k, T = -f.front * k, B = f.rear * k
+        const col = ok ? "#7CFFB0" : "#607080"
+        if (f.pad > 0) {                              // safety margin
+            const p = f.pad * k
+            ctx.strokeStyle = ok ? "rgba(124,255,176,0.45)" : "rgba(96,112,128,0.45)"
+            ctx.lineWidth = 1
+            ctx.setLineDash([4, 3])
+            ctx.strokeRect(L - p, T - p, (R - L) + 2 * p, (B - T) + 2 * p)
+            ctx.setLineDash([])
+        }
+        ctx.fillStyle = ok ? "rgba(124,255,176,0.18)" : "rgba(96,112,128,0.18)"
+        ctx.fillRect(L, T, R - L, B - T)              // body, true size
+        ctx.strokeStyle = col
+        ctx.lineWidth = 1.5
+        ctx.strokeRect(L, T, R - L, B - T)
+        ctx.lineWidth = 3                              // bumper end = front
+        ctx.beginPath(); ctx.moveTo(L, T); ctx.lineTo(R, T); ctx.stroke()
+        // heading arrow, never smaller than 7 px so the rover stays visible when zoomed out
+        const s = Math.max(7, Math.min(f.front, f.left) * k * 0.8)
+        ctx.fillStyle = col
+        ctx.beginPath()
+        ctx.moveTo(0, -s); ctx.lineTo(s * 0.6, s * 0.7); ctx.lineTo(-s * 0.6, s * 0.7)
+        ctx.closePath(); ctx.fill()
+    }
+
     // One beam -> metres on screen around the rover: {e: right, n: up}.
     // robotFrame: heading up (mini window). Else odom frame, rotated by the pose yaw (Indoor view).
     function project(beam, yaw, robotFrame) {
@@ -135,6 +171,10 @@ Item {
             lastMs = Date.now()
             if (s.mount && typeof s.mount.x === "number" && typeof s.mount.y === "number" && typeof s.mount.yaw === "number")
                 mount = { x: s.mount.x, y: s.mount.y, yaw: s.mount.yaw }
+            const fp = s.footprint
+            if (fp && ["front", "rear", "left", "right"].every(function(n) { return typeof fp[n] === "number" && fp[n] > 0 && fp[n] < 2 }))
+                footprint = { front: fp.front, rear: fp.rear, left: fp.left, right: fp.right,
+                              pad: typeof fp.pad === "number" && fp.pad >= 0 && fp.pad < 0.5 ? fp.pad : defaultFootprint.pad }
         } else {
             scan = []
         }
@@ -143,6 +183,7 @@ Item {
 
     function _start() {
         mount = defaultMount             // a new stream starts from the default mount (Codex R9)
+        footprint = defaultFootprint
         if (_stream !== null || !wanted) return
         const st = Pxlabs.companion.mapLive()
         _stream = st

@@ -169,6 +169,27 @@ TestCase {
         compare(live.mount.x, 0.331)
     }
 
+    // ---- footprint (Terra measured 2026-12-24) ---------------------------------
+    function test_footprint_default_is_terra_size() {
+        compare(live.footprint.front + live.footprint.rear, 0.719)
+        compare(live.footprint.left + live.footprint.right, 0.405)
+    }
+    function test_stream_footprint_override_bad_ignored_reset() {
+        live.wanted = true
+        const st = Pxlabs.streams[Pxlabs.streams.length - 1]
+        st.line(JSON.stringify({ t: 1, pose: null, rec: false,
+            scan: { angle_min: 0, angle_inc: 0.1, range_max: 25, n: 1, r_mm_b64: b64([1000]),
+                    footprint: { front: 0.45, rear: 0.27, left: 0.2, right: 0.2, pad: 0.03 } } }))
+        compare(live.footprint.front, 0.45); compare(live.footprint.pad, 0.03)
+        st.line(JSON.stringify({ t: 2, pose: null, rec: false,
+            scan: { angle_min: 0, angle_inc: 0.1, range_max: 25, n: 1, r_mm_b64: b64([1000]),
+                    footprint: { front: -1, rear: 0.27, left: 0.2, right: 0.2 } } }))
+        compare(live.footprint.front, 0.45)          // invalid: previous kept
+        live.wanted = false
+        live.wanted = true
+        compare(live.footprint.front, 0.3595)        // new stream: default again
+    }
+
     // ---- map_pose (proposed contract 2026-12-24) -------------------------------
     function test_map_pose_parsed_and_cleared() {
         live.wanted = true

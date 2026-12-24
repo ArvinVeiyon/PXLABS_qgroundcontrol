@@ -115,18 +115,11 @@ Canvas {
             ctx.fillRect(sx - d / 2, sy - d / 2, d, d)
         }
 
-        // rover triangle
+        // rover at true size (footprint) + heading arrow
         ctx.save()
         ctx.translate(cx, cy)
         ctx.rotate(robotFrame ? 0 : -yaw + Math.PI / 2 - theta)   // heading up -> 0 (points up)
-        const s = Math.max(7, k * 0.25)
-        ctx.fillStyle = pose && live.poseFresh ? "#7CFFB0" : "#607080"
-        ctx.beginPath()
-        ctx.moveTo(0, -s)
-        ctx.lineTo(s * 0.6, s * 0.7)
-        ctx.lineTo(-s * 0.6, s * 0.7)
-        ctx.closePath()
-        ctx.fill()
+        live.drawRover(ctx, k, robotFrame || (pose && live.poseFresh))
         ctx.restore()
 
         // scale bar

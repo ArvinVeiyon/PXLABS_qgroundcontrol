@@ -381,12 +381,7 @@ Item {
                     ctx.save()
                     ctx.translate(rx, ry)
                     ctx.rotate(-p.yaw + Math.PI / 2)
-                    const s = Math.max(8, k * 0.25)
-                    ctx.fillStyle = "#7CFFB0"
-                    ctx.beginPath()
-                    ctx.moveTo(0, -s); ctx.lineTo(s * 0.6, s * 0.7); ctx.lineTo(-s * 0.6, s * 0.7)
-                    ctx.closePath()
-                    ctx.fill()
+                    _root.live.drawRover(ctx, k, true)          // true size on the saved map
                     ctx.restore()
                 }
             }
