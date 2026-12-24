@@ -6,9 +6,10 @@
 
 static constexpr int kMaxBufferBytes = 1 << 20;   // drop a runaway line instead of growing forever
 
-PXLABSStream::PXLABSStream(const QString& program, const QStringList& arguments, QObject* parent)
+PXLABSStream::PXLABSStream(const QString& program, const QStringList& arguments, QObject* parent, bool keepStdin)
     : QObject(parent)
     , _process(new QProcess(this))
+    , _keepStdin(keepStdin)
 {
     connect(_process, &QProcess::readyReadStandardOutput, this, &PXLABSStream::_onStdOut);
     connect(_process, &QProcess::readyReadStandardError, this, [this]() {
@@ -28,11 +29,21 @@ PXLABSStream::PXLABSStream(const QString& program, const QStringList& arguments,
         }
     });
     connect(_process, &QProcess::stateChanged, this, &PXLABSStream::runningChanged);
+    connect(_process, &QProcess::started, this, [this]() {
+        if (_keepStdin && !_stopping && !_pendingLine.isEmpty()) {
+            _process->write(_pendingLine);
+        }
+        _pendingLine.clear();
+    });
 
     _process->setProgram(program);
     _process->setArguments(arguments);
     // Start on the next event-loop turn so QML can connect its handlers first.
-    QTimer::singleShot(0, this, [this]() { _process->start(); _process->closeWriteChannel(); });
+    QTimer::singleShot(0, this, [this]() {
+        if (_stopping) return;
+        _process->start();
+        if (!_keepStdin) _process->closeWriteChannel();
+    });
 }
 
 PXLABSStream::~PXLABSStream()
@@ -59,6 +70,21 @@ void PXLABSStream::stop()
     }
     // Reap shortly after; QML must not use the object after stop().
     _scheduleDelete();
+}
+
+void PXLABSStream::send(const QString& text)
+{
+    if (!_keepStdin || _stopping || _done) {
+        return;
+    }
+    QByteArray data = text.toUtf8();
+    data.replace('\n', ' ');
+    data.append('\n');
+    if (_process->state() != QProcess::Running) {
+        _pendingLine = data;        // keep only the newest; written once the process runs
+        return;
+    }
+    _process->write(data);
 }
 
 void PXLABSStream::_scheduleDelete()

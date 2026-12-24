@@ -11,7 +11,10 @@
  *               map is a reference picture and says so.
  * Map mode: Auto (indoor when GPS < 3D fix for 5 s, outdoor when ≥ 3D for 5 s,
  * outdoor with no vehicle) / Indoor / Outdoor. Remembered.
- * Display only: nothing here commands the vehicle.
+ * The AutoNav panel (map view) sends plans and Start / Stop / Cancel through
+ * the shared controller (PXLABSNav, mainWindow.autoNav). Only Start can make
+ * the rover drive, and the rover itself refuses it unless PX4 is armed AND in
+ * AutoNav AND its position is good.
  *
  ****************************************************************************/
 
@@ -29,6 +32,7 @@ Item {
     property var   live:      null         // PXLABSMapLive (MainWindow)
     property var   places:    null         // PXLABSPlaces (MainWindow): shown here, edited in Indoor
     property var   missions:  null         // PXLABSMissions (MainWindow): selected route shown here
+    property var   nav:       null         // PXLABSNav (MainWindow): AutoNav controller
     property Item  mapItem:   null         // FlyViewMap, the area we cover
     property bool  pipMode:   false        // map shown small (picture-in-picture)
     property real  topInset:  0            // toolbar height when the map is full window
@@ -111,13 +115,18 @@ Item {
     readonly property bool _mapReady: _mv !== null && mapImg.status === Image.Ready
     // Rotated map origins are not supported: never place the rover on one (Codex R10-5).
     readonly property bool _originOk: _mv !== null && (_mv.origin.length < 3 || Math.abs(_mv.origin[2]) < 1e-6)
-    readonly property bool _poseOnMap: live !== null && live.mapPoseFresh && _mapReady && _originOk &&
-                                       live.mapPose.map === _mv.name
+    // Rover pose on THIS map: the live stream's map_pose, else the AutoNav status pose (map frame).
+    readonly property var _livePose: live !== null && live.mapPoseFresh && _mv !== null && live.mapPose.map === _mv.name ? live.mapPose : null
+    readonly property var _navPose: nav !== null && nav.fresh && _mv !== null && nav.status.pos_source === "map" &&
+                                    nav.status.map === _mv.name && nav.status.pose && typeof nav.status.pose.x === "number" ? nav.status.pose : null
+    readonly property var _roverPose: _livePose !== null ? _livePose : _navPose
+    readonly property bool _poseOnMap: _roverPose !== null && _mapReady && _originOk
     property string _mapError: ""
 
-    // ---- "AutoNav: Go here" (UI only: NOT connected, nothing is sent) --------------
+    // ---- AutoNav: Go here / Mission ------------------------------------------------
     // Goal in the map frame of the open map: {x, y, place: id|"", name}. Cleared on map change.
     property var goal: null
+    property string navTab: "goto"          // goto | mission
     function setGoalAtScreen(sx, sy) {
         if (!_mapReady || !_originOk || !_mv) return
         const px = (sx - savedMap.offX) / savedMap.zoom, py = (sy - savedMap.offY) / savedMap.zoom
@@ -126,20 +135,28 @@ Item {
                  place: "", name: "" }
     }
     function setGoalPlace(p) { if (p) goal = { x: p.x, y: p.y, place: p.id, name: p.name } }
-    // Why Go is not available. Go stays disabled while this list is non-empty; today it never is:
-    // the rover goto command does not exist and the armed safety tests have not been done.
-    readonly property var goBlockers: {
-        const r = []
-        if (!_vehicle || _vehicle.groundRover !== true) r.push(qsTr("No ground rover connected"))
-        if (!_poseOnMap) r.push(qsTr("Rover not localised on this map (relocalisation)"))
-        r.push(qsTr("Rover goto command not built yet (companion)"))
-        r.push(qsTr("Safety tests pending: throttle-drop, armed HOLD"))
-        return r
+    readonly property var _mission: missions ? missions.currentMission : null
+    // The plan the panel is about: its key decides whether a preview / Send belongs to it.
+    readonly property string _curKey: !nav || !_mv ? "" : navTab === "goto" ? nav.gotoKey(_mv.name, goal)
+                                                                            : nav.missionKey(_mv.name, _mission)
+    function previewNow() {
+        if (!nav || !_mv) return
+        if (navTab === "goto") nav.previewGoto(_mv.name, goal)
+        else nav.previewMission(_mv.name, _mission, function(id) { return _root.missions.placeOf(id) })
+    }
+    function sendNow() {
+        if (!nav || !_mv) return
+        if (navTab === "goto") nav.sendGoto(_mv.name, goal)
+        else nav.sendMission(_mv.name, _mission)
     }
     // Gestures on the hidden outdoor map are switched off while it is covered (R10B).
     Binding { target: _root.mapItem; property: "pxlabsCovered"; value: _root.indoorActive; when: _root.mapItem !== null }
     on_PoseOnMapChanged: overlay.requestPaint()
-    on_MvChanged: { _mapError = ""; goal = null }     // a goal belongs to one map
+    on_MvChanged: { _mapError = ""; goal = null; if (nav) nav.clearPreview() }     // a goal belongs to one map
+    Connections {
+        target: _root.nav
+        function onStatusUpdated() { if (_root._navPose !== null && _root._livePose === null) overlay.requestPaint() }
+    }
 
     // ---- indoor cover ------------------------------------------------------
     Rectangle {
@@ -280,6 +297,42 @@ Item {
                 }
             }
 
+            // AutoNav planned path (preview), map frame -> screen
+            Canvas {
+                id: pathCanvas
+                anchors.fill: parent
+                visible: _root._mapReady && _root._originOk
+                readonly property var pv: _root.nav ? _root.nav.preview : null
+                readonly property string curKey: _root._curKey
+                onPvChanged: requestPaint()
+                onCurKeyChanged: requestPaint()
+                Connections {
+                    target: savedMap
+                    function onZoomChanged() { pathCanvas.requestPaint() }
+                    function onOffXChanged() { pathCanvas.requestPaint() }
+                    function onOffYChanged() { pathCanvas.requestPaint() }
+                }
+                onPaint: {
+                    const ctx = getContext("2d")
+                    ctx.reset()
+                    const p0 = pathCanvas.pv, mv = _root._mv
+                    if (!p0 || !mv || p0.map !== mv.name || !p0.legs) return
+                    const cur = p0.key === pathCanvas.curKey
+                    ctx.lineWidth = 3
+                    ctx.strokeStyle = cur ? (p0.ok ? "#3AB0FF" : "#FF9040") : "#56657A"
+                    p0.legs.forEach(function(leg) {
+                        if (!leg || leg.length < 1) return
+                        ctx.beginPath()
+                        for (let i = 0; i < leg.length; ++i) {
+                            const X = savedMap.offX + savedMap.px(leg[i][0]) * savedMap.zoom
+                            const Y = savedMap.offY + savedMap.py(leg[i][1]) * savedMap.zoom
+                            if (i === 0) ctx.moveTo(X, Y); else ctx.lineTo(X, Y)
+                        }
+                        ctx.stroke()
+                    })
+                }
+            }
+
             // "Go here" goal marker
             Item {
                 visible: _root.goal !== null && _root._mapReady
@@ -301,7 +354,7 @@ Item {
                     function onUpdated() {
                         if (!savedMap.visible) return
                         if (savedMap.follow && _root._poseOnMap) {
-                            const p = _root.live.mapPose
+                            const p = _root._roverPose
                             savedMap.offX = savedMap.width  / 2 - savedMap.px(p.x) * savedMap.zoom
                             savedMap.offY = savedMap.height / 2 - savedMap.py(p.y) * savedMap.zoom
                         }
@@ -312,11 +365,11 @@ Item {
                     const ctx = getContext("2d")
                     ctx.reset()
                     if (!_root._poseOnMap) return
-                    const mv = _root._mv, z = savedMap.zoom, p = _root.live.mapPose
+                    const mv = _root._mv, z = savedMap.zoom, p = _root._roverPose
                     const rx = savedMap.offX + savedMap.px(p.x) * z
                     const ry = savedMap.offY + savedMap.py(p.y) * z
                     const k = z / mv.resolution              // screen px per metre
-                    if (_root.live.fresh) {
+                    if (_root._livePose !== null && _root.live.fresh) {
                         ctx.fillStyle = "#FF6A4A"
                         const d = Math.max(2, k * 0.04)
                         const sc = _root.live.scan
@@ -411,24 +464,62 @@ Item {
         }
     }
 
-    // ---- Go here panel (map view) --------------------------------------------------
+    // ---- AutoNav panel (map view) ----------------------------------------------------
+    // Go here (click the map or pick a place) or Mission; Preview -> Send -> (arm, AutoNav) -> slide Start.
+    // Stop keeps the plan (Start = continue); Cancel drops it. Never resumes by itself.
     Rectangle {
         id: goPanel
-        visible: _root.indoorActive && !_root.pipMode && _root.view === "map" && _root._mapReady
+        visible: _root.indoorActive && !_root.pipMode && _root.view === "map" && _root._mapReady && _root.nav !== null
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
         anchors.leftMargin: ScreenTools.defaultFontPixelWidth * 8
-        width: ScreenTools.defaultFontPixelWidth * 34
+        width: ScreenTools.defaultFontPixelWidth * 38
         height: goCol.implicitHeight + ScreenTools.defaultFontPixelHeight * 0.8
         radius: ScreenTools.defaultFontPixelHeight * 0.3
         color: Qt.rgba(0.07, 0.10, 0.15, 0.92)
-        border.color: "#1E2A3C"
+        border.color: _root.nav && _root.nav.driving ? "#2E9E5B" : "#1E2A3C"
+        border.width: _root.nav && _root.nav.driving ? 2 : 1
+
+        readonly property var  nv: _root.nav
+        readonly property var  sendWhy:  nv ? nv.sendBlockers(_root._curKey, _root.navTab) : []
+        readonly property var  startWhy: nv ? nv.startBlockers() : []
+        readonly property bool sentThis: nv !== null && nv.sentKey === _root._curKey && _root._curKey !== "" && nv.planLoaded
+
         ColumnLayout {
             id: goCol
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: ScreenTools.defaultFontPixelWidth }
             spacing: ScreenTools.defaultFontPixelHeight * 0.3
-            QGCLabel { text: qsTr("AutoNav: Go here"); font.bold: true }
+
+            RowLayout {
+                Layout.fillWidth: true
+                QGCLabel { text: qsTr("AutoNav"); font.bold: true; Layout.fillWidth: true }
+                QGCButton {
+                    text: qsTr("Go here"); checkable: true; checked: _root.navTab === "goto"
+                    onClicked: _root.navTab = "goto"
+                }
+                QGCButton {
+                    text: qsTr("Mission"); checkable: true; checked: _root.navTab === "mission"
+                    onClicked: _root.navTab = "mission"
+                }
+            }
+
+            // rover status (nav-status keep-alive stream)
             QGCLabel {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                font.pointSize: ScreenTools.smallFontPointSize
+                text: qsTr("Rover: ") + goPanel.nv.statusLine()
+                color: goPanel.nv.motionUnknown || goPanel.nv.unresolvedStopSeq >= 0 ? "#FF9090"
+                     : !goPanel.nv.fresh ? "#8090A8"
+                     : goPanel.nv.driving ? "#7CFFB0"
+                     : (goPanel.nv.navState === "stopped" || goPanel.nv.navState === "holding" ||
+                        goPanel.nv.navState === "waiting_position" || goPanel.nv.navState === "aborted") ? "#FFC060"
+                     : "#C0C8D8"
+            }
+
+            // ---- Go here
+            QGCLabel {
+                visible: _root.navTab === "goto"
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 font.pointSize: ScreenTools.smallFontPointSize
@@ -439,30 +530,177 @@ Item {
             }
             QGCComboBox {
                 id: goPlace
+                visible: _root.navTab === "goto"
                 Layout.fillWidth: true
                 readonly property var list: _root.places && _root._mv && _root.places.mapName === _root._mv.name ? _root.places.places : []
                 model: [qsTr("Pick a place…")].concat(list.map(function(p) { return p.name }))
                 onActivated: (i) => { if (i > 0) _root.setGoalPlace(list[i - 1]); currentIndex = 0 }
             }
+
+            // ---- Mission
+            QGCComboBox {
+                visible: _root.navTab === "mission"
+                Layout.fillWidth: true
+                readonly property var ms: _root.missions
+                model: ms && ms.missions.length ? ms.missions.map(function(m) { return m.name }) : [qsTr("No missions: make one in Indoor → Mission")]
+                currentIndex: ms && ms.missions.length ? Math.max(0, ms.missions.findIndex(function(m) { return m.id === ms.current })) : 0
+                onActivated: (i) => { if (ms && ms.missions.length) ms.current = ms.missions[i].id }
+            }
+            QGCLabel {
+                visible: _root.navTab === "mission" && _root._mission !== null
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                font.pointSize: ScreenTools.smallFontPointSize
+                readonly property var probs: _root.missions && _root._mission ? _root.missions.check(_root._mission) : []
+                color: probs.length ? "#FFC060" : "#C0C8D8"
+                text: _root._mission ? qsTr("%1 steps").arg(_root._mission.steps.length) +
+                      (probs.length ? "\n⚠ " + probs.join("\n⚠ ") : "") : ""
+            }
+
             RowLayout {
                 Layout.fillWidth: true
                 QGCButton {
                     Layout.fillWidth: true
-                    text: qsTr("▶ Go here")
-                    enabled: false        // NOT connected: no goto command exists (see reasons)
+                    text: goPanel.nv.previewing ? qsTr("Planning…") : qsTr("Preview path")
+                    enabled: !goPanel.nv.previewing && _root._curKey !== "" &&
+                             (_root.navTab === "goto" || (_root._mission !== null && _root._mission.steps.length > 0))
+                    onClicked: _root.previewNow()
                 }
                 QGCButton {
+                    visible: _root.navTab === "goto"
                     text: qsTr("Clear")
                     enabled: _root.goal !== null
-                    onClicked: _root.goal = null
+                    onClicked: { _root.goal = null; _root.nav.clearPreview() }
                 }
+            }
+            QGCButton {
+                Layout.fillWidth: true
+                text: goPanel.sentThis ? qsTr("✓ Sent: send again") : qsTr("Send to rover")
+                enabled: goPanel.sendWhy.length === 0
+                onClicked: _root.sendNow()
+            }
+            QGCLabel {
+                visible: goPanel.sendWhy.length > 0 && _root._curKey !== ""
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                font.pointSize: ScreenTools.smallFontPointSize
+                color: "#8090A8"
+                text: qsTr("Send: ") + goPanel.sendWhy.join(" · ")
+            }
+
+            // Start: the ONLY control that makes the rover drive. Slide the knob to the right end.
+            // The rover plan + stop counter are captured when the slide BEGINS; if either changes
+            // during the slide, it is cancelled and nothing is sent (Codex R14B-4).
+            Rectangle {
+                id: startSlide
+                Layout.fillWidth: true
+                Layout.preferredHeight: ScreenTools.defaultFontPixelHeight * 2.4
+                visible: goPanel.startWhy.length === 0
+                radius: height / 2
+                color: "#163024"
+                border.color: "#2E9E5B"
+                property var snap: null
+                readonly property var guard: goPanel.nv.startGuard()
+                readonly property string guardKey: guard ? guard.plan_id + "|" + guard.stop_seq : ""
+                function cancelSlide() { snap = null; slideMa.active = false; knob.x = 3 }
+                onGuardKeyChanged: if (snap !== null) cancelSlide()
+                onVisibleChanged: cancelSlide()
+                QGCLabel {
+                    anchors.centerIn: parent
+                    anchors.horizontalCenterOffset: knob.width / 2
+                    font.bold: true
+                    color: "#BFF5D2"
+                    // Names the plan the ROVER holds (what Start runs), not the panel selection (Codex R14-4).
+                    text: goPanel.nv.navState === "running" ? qsTr("Slide ▶ NEW goal %1").arg(goPanel.nv.roverPlanName)
+                        : goPanel.nv.resumable && !goPanel.nv.newPlanOverJob
+                          ? qsTr("Slide ▶ CONTINUE %1 (step %2)").arg(goPanel.nv.roverPlanName).arg(goPanel.nv.job ? (goPanel.nv.job.step || 0) + 1 : 1)
+                        : qsTr("Slide ▶ START %1").arg(goPanel.nv.roverPlanName)
+                }
+                Rectangle {
+                    id: knob
+                    x: 3; y: 3
+                    width: parent.height - 6; height: width; radius: width / 2
+                    color: slideMa.active ? "#7CFFB0" : "#2E9E5B"
+                    QGCLabel { anchors.centerIn: parent; text: "▶"; color: "#0B0F16"; font.bold: true }
+                }
+                MouseArea {
+                    id: slideMa
+                    anchors.fill: parent
+                    property bool active: false
+                    property real grab: 0
+                    readonly property real endX: startSlide.width - knob.width - 3
+                    onPressed: (m) => {
+                        active = m.x >= knob.x - 4 && m.x <= knob.x + knob.width + 4
+                        if (active) { startSlide.snap = startSlide.guard; grab = m.x - knob.x }
+                        if (!startSlide.snap) active = false
+                    }
+                    onPositionChanged: (m) => { if (active) knob.x = Math.max(3, Math.min(endX, m.x - grab)) }
+                    onReleased: {
+                        const go = active && startSlide.snap !== null && knob.x >= endX - 2
+                        const snap = startSlide.snap
+                        startSlide.cancelSlide()
+                        if (go) _root.nav.start(snap)
+                    }
+                    onCanceled: startSlide.cancelSlide()
+                }
+            }
+            QGCLabel {
+                visible: goPanel.startWhy.length === 0 && _root._curKey !== "" &&
+                         (goPanel.nv.sentKey !== _root._curKey || startSlide.guard === null || goPanel.nv.sentPlanId !== startSlide.guard.plan_id)
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                font.pointSize: ScreenTools.smallFontPointSize
+                color: "#FFC060"
+                text: qsTr("⚠ Start runs the plan on the rover (%1), not the selection above. Send the selection first to change it.")
+                      .arg(goPanel.nv.roverPlanName.length ? goPanel.nv.roverPlanName : qsTr("unnamed"))
+            }
+            QGCLabel {
+                visible: goPanel.startWhy.length > 0
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                font.pointSize: ScreenTools.smallFontPointSize
+                color: "#FFC060"
+                text: qsTr("Start not available:") + "\n• " + goPanel.startWhy.join("\n• ")
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                // Stop: always available, idempotent. Plan kept.
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: ScreenTools.defaultFontPixelHeight * 2.4
+                    radius: ScreenTools.defaultFontPixelHeight * 0.3
+                    color: !_root.nav.wanted ? "#4A4A4A" : stopMa.pressed ? "#8E1B1B" : "#C62828"
+                    QGCLabel { anchors.centerIn: parent; text: _root.nav.stopping ? qsTr("■ STOP (sent)") : qsTr("■ STOP"); font.bold: true; color: "white" }
+                    MouseArea {
+                        id: stopMa
+                        anchors.fill: parent
+                        enabled: _root.nav.wanted
+                        onClicked: _root.nav.stop()
+                    }
+                }
+                QGCButton {
+                    text: qsTr("Cancel plan")
+                    enabled: _root.nav.wanted
+                    onClicked: _root.nav.cancel()
+                }
+            }
+
+            QGCLabel {
+                visible: goPanel.nv.feedback.length > 0
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                font.pointSize: ScreenTools.smallFontPointSize
+                color: goPanel.nv.feedbackError ? "#FF9090" : "#7CFFB0"
+                text: goPanel.nv.feedback
             }
             QGCLabel {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 font.pointSize: ScreenTools.smallFontPointSize
-                color: "#FFC060"
-                text: qsTr("Not available:") + "\n• " + _root.goBlockers.join("\n• ")
+                color: "#8090A8"
+                text: qsTr("STOP keeps the plan · Cancel drops it · RC mode switch and kill switch always stop. " +
+                           "The AutoNav stop test (manual §2.5) must pass before the first armed drive.")
             }
         }
     }
@@ -485,6 +723,6 @@ Item {
                  : qsTr("⚠ Rover position on this map not available (relocalisation not running) · reference picture only"))
                 + (_root.cleanMap && flyClean.ready ? qsTr(" · Clean = filtered, obstacles may be hidden") : "")
         text: _base + (_root.view === "map" && _root._mv && _root.missions && _root.missions.currentMission
-                       ? qsTr(" · Draft route %1: order only, cannot run").arg(_root.missions.currentMission.name) : "")
+                       ? qsTr(" · Route %1 (straight lines = order only)").arg(_root.missions.currentMission.name) : "")
     }
 }

@@ -430,7 +430,17 @@ ApplicationWindow {
     PXLABSPlaces {
         id: _mappingPlaces
     }
-    // PXLABS: indoor missions (editor only, stored on this PC per map)
+    // PXLABS: AutoNav controller (ground rover only). Its nav-status stream is the rover's
+    // keep-alive, so it runs whenever a ground rover is connected, whatever view is shown.
+    property alias autoNav: _autoNav
+    PXLABSNav {
+        id: _autoNav
+        readonly property var _v: QGroundControl.multiVehicleManager.activeVehicle
+        wanted: _v !== null && _v.groundRover === true
+        armed:  _v !== null && _v.armed === true
+        flightMode: _v !== null && _v.flightMode ? _v.flightMode : ""
+    }
+    // PXLABS: indoor missions (stored on this PC per map; run from the Fly View AutoNav panel)
     property alias mappingMissions: _mappingMissions
     PXLABSMissions {
         id: _mappingMissions

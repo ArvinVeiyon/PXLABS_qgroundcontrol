@@ -92,13 +92,18 @@ PXLABSStream* PXLABSCompanionNode::mapLive()
     return _spawn({_name, QStringLiteral("map-live")});
 }
 
+PXLABSStream* PXLABSCompanionNode::navWatch()
+{
+    return _spawn({_name, QStringLiteral("nav-watch")}, true);
+}
+
 PXLABSStream* PXLABSCompanionNode::mapGet(const QString& name)
 {
     return _spawn({_name, QStringLiteral("map-get"), QStringLiteral("--name=") + name});
 }
 
 // A pxlabs_cli process outside the command queue (display / read-only jobs only).
-PXLABSStream* PXLABSCompanionNode::_spawn(QStringList args)
+PXLABSStream* PXLABSCompanionNode::_spawn(QStringList args, bool keepStdin)
 {
     const QString cli = _bus->cliPath();
     QString program = cli;
@@ -106,7 +111,7 @@ PXLABSStream* PXLABSCompanionNode::_spawn(QStringList args)
         args.prepend(cli);
         program = _bus->pythonPath();
     }
-    auto* stream = new PXLABSStream(program, args, this);
+    auto* stream = new PXLABSStream(program, args, this, keepStdin);
     QQmlEngine::setObjectOwnership(stream, QQmlEngine::CppOwnership);
     return stream;
 }

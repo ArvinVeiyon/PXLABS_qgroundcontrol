@@ -207,5 +207,166 @@ class Places(unittest.TestCase):
             self.assertEqual((rc, seen), (2, []), data[:40])
 
 
+class Nav(unittest.TestCase):
+    """AutoNav commands (companion contract "Navigation" 2026-12-24)."""
+    def _call(self, argv, stdin_bytes=b"", result=(True, '{"ok":true}', "", 0)):
+        import io
+        seen = []
+        def fake_ssh(host, port, user, pw, cmd, **kw):
+            seen.append((cmd, kw.get("input_bytes"), kw.get("until")))
+            return result
+        stdin = Mock(); stdin.buffer = io.BytesIO(stdin_bytes)
+        with patch.object(sys, "argv", ["cli", "companion", *argv]), \
+             patch.object(sys, "stdin", stdin), \
+             patch.object(cli, "ssh_exec", side_effect=fake_ssh), \
+             patch.object(cli, "get_password", return_value="pw"), \
+             patch.object(cli, "load_config", return_value=cli._default_config()), \
+             patch.object(cli, "pick_companion_host", return_value=("127.0.0.1", "2222")), \
+             patch("sys.stderr"), patch("builtins.print"):
+            rc = cli.main()
+        return rc, seen
+
+    def test_no_arg_commands(self):
+        for action in ["nav-status", "nav-stop", "nav-cancel"]:
+            rc, seen = self._call([action])
+            self.assertEqual(rc, 0)
+            self.assertEqual(seen[0][0], "/home/roz/bin/rover-map " + action)
+            self.assertIsNone(seen[0][1])
+            self.assertIsNotNone(seen[0][2])          # end-to-end deadline always set
+
+    def test_goal_forms_sent_on_stdin(self):
+        import json
+        for action, remote in [("nav-plan-preview", "plan-preview"), ("nav-goto-load", "goto-load")]:
+            for body in [{"goal": {"x": 1.5, "y": -2, "yaw": None}}, {"place": "p1"}, {"goal": {"x": 0, "y": 0}}]:
+                rc, seen = self._call([action, "--name=house_map_v4"], json.dumps(body).encode())
+                self.assertEqual(rc, 0, (action, body))
+                self.assertEqual(seen[0][0], "/home/roz/bin/rover-map %s house_map_v4" % remote)
+                self.assertEqual(json.loads(seen[0][1]), body)
+
+    def test_preview_start_allowed_only_for_preview(self):
+        body = b'{"place":"p2","start":{"x":1,"y":2,"yaw":null}}'
+        rc, seen = self._call(["nav-plan-preview", "--name=m1"], body)
+        self.assertEqual((rc, len(seen)), (0, 1))
+        rc, seen = self._call(["nav-goto-load", "--name=m1"], body)
+        self.assertEqual((rc, seen), (2, []))
+
+    def test_bad_goal_rejected_before_ssh(self):
+        for data in [b"", b"[]", b"not json", b'{"goal":{"x":"1","y":2}}', b'{"goal":{"x":1}}',
+                     b'{"goal":{"x":1,"y":2},"place":"p"}', b'{}', b'{"place":""}',
+                     b'{"goal":{"x":1e9,"y":0}}', b'{"goal":{"x":true,"y":0}}', b'{"goal":{"x":1,"y":2,"yaw":"n"}}']:
+            rc, seen = self._call(["nav-goto-load", "--name=m1"], data)
+            self.assertEqual((rc, seen), (2, []), data)
+
+    def test_bad_map_name_rejected(self):
+        for bad in ["", "a b", "$(id)", "../x", "-rf"]:
+            rc, seen = self._call(["nav-goto-load", "--name=" + bad], b'{"place":"p"}')
+            self.assertEqual((rc, seen), (2, []), bad)
+
+    def test_mission_load_forms(self):
+        import json
+        ok = [{"mission": "m1"}, {"steps": [{"place": "p1", "wait_s": 0}, {"x": 1, "y": 2, "wait_s": 30}]},
+              {"steps": [{"place": "p1"}]}]
+        for body in ok:
+            rc, seen = self._call(["nav-mission-load", "--name=m1"], json.dumps(body).encode())
+            self.assertEqual(rc, 0, body)
+            self.assertEqual(seen[0][0], "/home/roz/bin/rover-map mission-load m1")
+        bad = [{"steps": []}, {"steps": [{"place": "p", "wait_s": 601}]}, {"steps": [{"wait_s": 1}]},
+               {"steps": [{"place": "p", "x": 1, "y": 2}]}, {"mission": "m", "steps": []},
+               {"steps": [{"place": "p"}] * 101}, {"mission": ""}]
+        for body in bad:
+            rc, seen = self._call(["nav-mission-load", "--name=m1"], json.dumps(body).encode())
+            self.assertEqual((rc, seen), (2, []), body)
+
+    def test_start_guard(self):
+        import json
+        rc, seen = self._call(["nav-start"], b'{"plan_id":"p-1","stop_seq":4}')
+        self.assertEqual((rc, json.loads(seen[0][1])), (0, {"plan_id": "p-1", "stop_seq": 4}))
+        for bad in [b'{}', b'', b'{"plan_id":"a"}', b'{"stop_seq":1}', b'{"plan_id":5,"stop_seq":1}', b'{"stop_seq":"4"}', b'{"stop_seq":true}', b'{"x":1}', b'[]', b'junk']:
+            rc, seen = self._call(["nav-start"], bad)
+            self.assertEqual((rc, seen), (2, []), bad)
+
+    def test_ssh_failure_is_unknown_exit4(self):
+        rc, _ = self._call(["nav-start"], b'{"plan_id":"a","stop_seq":1}', result=(False, "", "SSH error: timed out", None))
+        self.assertEqual(rc, cli.MAP_EXIT_SSH)
+
+    def test_refusal_passes_exit1(self):
+        rc, _ = self._call(["nav-start"], b'{"plan_id":"a","stop_seq":1}', result=(False, '{"ok":false,"error":"refused","reason":"not_armed"}', "", 1))
+        self.assertEqual(rc, 1)
+
+    def test_missions_get_put(self):
+        rc, seen = self._call(["map-missions-get", "--name=m1"])
+        self.assertEqual(seen[0][0], "/home/roz/bin/rover-map missions-get m1")
+        rc, seen = self._call(["map-missions-put", "--name=m1"], b'{"map":"m1","missions":[]}')
+        self.assertEqual((rc, seen[0][0]), (0, "/home/roz/bin/rover-map missions-put m1"))
+        rc, seen = self._call(["map-missions-put", "--name=m1"], b'{"map":"other","missions":[]}')
+        self.assertEqual((rc, seen), (2, []))
+
+    def test_watch_remote_loop_is_heartbeat_gated(self):
+        r = cli.NAV_WATCH_REMOTE
+        self.assertTrue(r.startswith("bash -c "))
+        self.assertIn("read -r -t 2 hb", r)       # ends ~2 s after the last heartbeat
+        self.assertIn('{"hb":"%s"}', r)           # echoes the newest beat id before each status
+        self.assertIn("read -r -t 0.05", r)       # drains a backlog: a dead G-Control cannot keep it alive
+        self.assertIn("/home/roz/bin/rover-map nav-status", r)
+        with patch.object(sys, "argv", ["cli", "companion", "nav-watch"]), \
+             patch.object(cli, "ssh_stream_heartbeat", return_value=0) as sh, \
+             patch.object(cli, "get_password", return_value="pw"), \
+             patch.object(cli, "load_config", return_value=cli._default_config()), \
+             patch.object(cli, "pick_companion_host", return_value=("127.0.0.1", "2222")):
+            self.assertEqual(cli.main(), 0)
+        self.assertEqual(sh.call_args[0][4], r)
+
+
+class NavWatchHeartbeat(unittest.TestCase):
+    """ssh_stream_heartbeat: forwards each beat id once (newest only), never on its own; ends on stdin EOF."""
+    def _run(self, feed_lines, gap_s, tail_s, connect_delay=0.0):
+        import threading, time as _t, os
+        sent = []
+        class Chan:
+            def exec_command(s, c): pass
+            def sendall(s, b): sent.append((_t.monotonic(), b))
+            def recv_ready(s): return False
+            def recv_stderr_ready(s): return False
+            def exit_status_ready(s): return False
+        class Tr:
+            def set_keepalive(s, n): pass
+            def open_session(s, timeout=None): return Chan()
+            def is_active(s): return True
+        class Cli:
+            def connect(s, *a, **k): _t.sleep(connect_delay)
+            def get_transport(s): return Tr()
+            def close(s): pass
+        r, w = os.pipe()
+        rf = os.fdopen(r, "r"); wf = os.fdopen(w, "w")
+        def feeder():
+            for x in feed_lines:
+                wf.write(x + "\n"); wf.flush(); _t.sleep(gap_s)
+            _t.sleep(tail_s)
+            wf.close()
+        t0 = _t.monotonic()
+        threading.Thread(target=feeder, daemon=True).start()
+        with patch.object(cli, "_trusted_client", return_value=Cli()), patch.object(sys, "stdin", rf):
+            rc = cli.ssh_stream_heartbeat("h", 1, "u", "p", "cmd")
+        return rc, [(t - t0, b) for t, b in sent]
+
+    def test_forwards_each_beat_once_and_nothing_on_its_own(self):
+        rc, sent = self._run(["1", "2", "3"], 0.4, 2.0)
+        self.assertEqual(rc, 0)
+        self.assertEqual([b for _, b in sent], [b"1\n", b"2\n", b"3\n"])
+        self.assertLess(max(t for t, _ in sent), 1.5)         # nothing after the last beat
+
+    def test_no_stdin_no_beat(self):
+        rc, sent = self._run([], 0, 1.0)
+        self.assertEqual((rc, sent), (0, []))
+
+    def test_slow_connect_sends_only_newest_queued_beat(self):
+        rc, sent = self._run(["1", "2", "3", "4"], 0.1, 1.0, connect_delay=1.0)
+        self.assertEqual([b for _, b in sent], [b"4\n"])
+
+    def test_junk_lines_not_forwarded(self):
+        rc, sent = self._run(["hb", "1;reboot", "12345678901234"], 0.1, 0.5)
+        self.assertEqual(sent, [])
+
+
 if __name__ == "__main__":
     unittest.main()

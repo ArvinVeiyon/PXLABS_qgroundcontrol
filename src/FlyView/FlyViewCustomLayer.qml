@@ -935,12 +935,30 @@ Item {
         }
     }
 
-    // PXLABS: HOLD (MAVLink mode change straight to PX4; not via SSH/companion)
-    PXLABSHoldButton {
+    // PXLABS: AutoNav STOP, always reachable while the rover drives or its state is unknown,
+    // whatever map view (PiP, outdoor, no saved map) is shown (Codex R14-3). Plan kept.
+    Rectangle {
+        id: pxlabsNavStop
+        readonly property var nav: mainWindow.autoNav
+        visible: nav && nav.showStop
         z: 7
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: (parentToolInsets ? parentToolInsets.bottomEdgeCenterInset : 0) + ScreenTools.defaultFontPixelHeight * 0.5
+        width: ScreenTools.defaultFontPixelWidth * 26
+        height: ScreenTools.defaultFontPixelHeight * 2.6
+        radius: ScreenTools.defaultFontPixelHeight * 0.4
+        color: navStopMa.pressed ? "#8E1B1B" : "#C62828"
+        border.color: "white"
+        border.width: 2
+        QGCLabel {
+            anchors.centerIn: parent
+            text: pxlabsNavStop.nav && pxlabsNavStop.nav.stopping ? qsTr("■ AutoNav STOP (sent)")
+                : pxlabsNavStop.nav && pxlabsNavStop.nav.motionUnknown ? qsTr("■ AutoNav STOP (no status)") : qsTr("■ AutoNav STOP")
+            font.bold: true
+            color: "white"
+        }
+        MouseArea { id: navStopMa; anchors.fill: parent; onClicked: pxlabsNavStop.nav.stop() }
     }
 
     // PXLABS: mapping mini window (drive with FPV video, see the recording)

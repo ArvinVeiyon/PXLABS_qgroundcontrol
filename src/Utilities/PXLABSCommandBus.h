@@ -118,6 +118,7 @@ signals:
     void busyChanged();
     void cliPathChanged();
     void pythonPathChanged();
+    void navHaltSentNow(const QString& action);   // a Stop / Cancel copy went out outside the queue
 
 private slots:
     void _onStdOut();
@@ -130,6 +131,7 @@ private:
     void _startRequest(PXLABSRequest* req);
     void _launch(PXLABSRequest* req, bool recoveryConfirmed);
     void _markUnknown(PXLABSRequest* req, const QString& reason);
+    void _sendNow(const QStringList& args);
     int _waitingId = 0;
     void _finishCurrent(bool ok, const QString& errorText);
     void _maybeStartNext();

@@ -6,13 +6,15 @@ QtObject {
     property var calls: []
     property var streams: []
     property var getStreams: []
+    property var navStreams: []
     function _make(action, bg) {
         const c = Qt.createComponent("FakeRequest.qml")
         const r = c.createObject(root, { args: [action], background: bg === true })
         calls.push(r)
         return r
     }
-    function reset() { calls = []; streams = []; getStreams = [] }
+    function monoMs() { return Date.now() }
+    function reset() { calls = []; streams = []; getStreams = []; navStreams = [] }
     function last(action) {
         for (let i = calls.length - 1; i >= 0; --i) if (calls[i].args[0] === action) return calls[i]
         return null
@@ -29,6 +31,14 @@ QtObject {
         function mapPlacesGet(name)          { const r = root._make("places-get"); r.args = ["places-get", name]; return r }
         function mapPlacesPut(name, json)    { const r = root._make("places-put"); r.args = ["places-put", name, json]; return r }
         function mapGet(name)                { const c = Qt.createComponent("FakeStream.qml"); const st = c.createObject(root, { kind: "map-get", arg: name }); root.getStreams.push(st); return st }
+        function navWatch()                  { const c = Qt.createComponent("FakeStream.qml"); const st = c.createObject(root, { kind: "nav-watch" }); root.navStreams.push(st); return st }
+        function navPlanPreview(map, json)   { const r = root._make("nav-plan-preview"); r.args = ["nav-plan-preview", map, json]; return r }
+        function navGotoLoad(map, json)      { const r = root._make("nav-goto-load"); r.args = ["nav-goto-load", map, json]; return r }
+        function navMissionLoad(map, json)   { const r = root._make("nav-mission-load"); r.args = ["nav-mission-load", map, json]; return r }
+        function navStart(g)                 { const r = root._make("nav-start"); r.args = ["nav-start", g]; return r }
+        function navStatus()                 { return root._make("nav-status") }
+        function navStop()                   { return root._make("nav-stop") }
+        function navCancel()                 { return root._make("nav-cancel") }
         function mapLive()                   { const c = Qt.createComponent("FakeStream.qml"); const st = c.createObject(root); root.streams.push(st); return st }
     }
 }

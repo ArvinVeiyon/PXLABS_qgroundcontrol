@@ -699,7 +699,7 @@ Rectangle {
                             wrapMode: Text.WordWrap
                             font.pointSize: _small
                             color: "#FFC060"
-                            text: qsTr("Editor only: missions cannot be run yet. Needs: rover localised on this map, the rover mission command, approved safety rules, and the PX4 throttle-hold test.")
+                            text: qsTr("Run a mission from Fly View → Indoor map → AutoNav → Mission: Preview, Send (disarmed), then arm, AutoNav and slide Start. The AutoNav stop test must pass before the first armed drive.")
                         }
                     }
                     RowLayout {

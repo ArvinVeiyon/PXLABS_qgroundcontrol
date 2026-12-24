@@ -4,7 +4,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
 QT="${QT_BIN:-/mnt/e/qgc-autonav-qt/6.11.1/msvc2022_64/bin}"
-for f in PXLABSMappingRecorder PXLABSMapLive PXLABSCleanMap PXLABSPlaces PXLABSMissions; do
+for f in PXLABSMappingRecorder PXLABSMapLive PXLABSCleanMap PXLABSPlaces PXLABSMissions PXLABSNav; do
   sed "/^import QGroundControl$/d" "$repo/src/FlyView/$f.qml" > "$here/qml/$f.qml"
 done
 cd "$here/qml"

@@ -20,6 +20,16 @@ try:
 except Exception:
     sc = {}
 b = sc.get(key) or sc.get(action) or sc.get("*") or {}
+if action == "nav-watch":
+    # Heartbeat-gated status stream: one status line per heartbeat line on stdin; EOF ends it.
+    n = 0
+    for line in sys.stdin:
+        n += 1
+        log("BEAT pid=%d n=%d id=%s" % (os.getpid(), n, line.strip()))
+        print('{"hb":"%s"}' % line.strip(), flush=True)
+        print('{"ok":true,"state":"idle","n":%d}' % n, flush=True)
+    log("END pid=%d exit=0 %s" % (os.getpid(), action))
+    sys.exit(0)
 end = time.time() + float(b.get("delay", 0.2))
 while time.time() < end:
     time.sleep(0.05)

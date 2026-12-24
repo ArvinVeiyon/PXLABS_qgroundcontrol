@@ -6,8 +6,8 @@
  * `place` is a place id from PXLABSPlaces. Stored on THIS PC per map (settings
  * key pxlabs_missions_<map>) until the companion offers mission storage.
  *
- * NOTHING HERE STARTS OR SENDS A MISSION. There is no Go: the rover has no
- * goal interface yet, no relocalisation, and the safety rules are not approved.
+ * Nothing here starts or sends a mission: that is the Fly View AutoNav panel
+ * (PXLABSNav), which sends the steps with rover-map mission-load.
  *
  ****************************************************************************/
 

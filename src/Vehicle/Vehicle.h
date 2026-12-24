@@ -169,7 +169,7 @@ public:
     Q_PROPERTY(bool                 multiRotor                  READ multiRotor                                                     NOTIFY vehicleTypeChanged)
     Q_PROPERTY(bool                 vtol                        READ vtol                                                           NOTIFY vehicleTypeChanged)
     Q_PROPERTY(bool                 rover                       READ rover                                                          NOTIFY vehicleTypeChanged)
-    // [PXLABS] exactly MAV_TYPE_GROUND_ROVER (rover() also includes boats): used by the HOLD button
+    // [PXLABS] exactly MAV_TYPE_GROUND_ROVER (rover() also includes boats): used by the indoor map / AutoNav
     Q_PROPERTY(bool                 groundRover                 READ groundRover                                                    NOTIFY vehicleTypeChanged)
     Q_PROPERTY(bool                 sub                         READ sub                                                            NOTIFY vehicleTypeChanged)
     Q_PROPERTY(VehicleSupports*     supports                    READ supports                                                       CONSTANT)

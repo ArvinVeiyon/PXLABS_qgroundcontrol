@@ -29,7 +29,30 @@ bool mapRead(const QStringList& args)
 {
     return args.value(0) == "companion" &&
            (args.value(1) == "map-record-status" || args.value(1) == "map-list" ||
-            args.value(1) == "map-build-status" || args.value(1) == "map-places-get");
+            args.value(1) == "map-build-status" || args.value(1) == "map-places-get" ||
+            args.value(1) == "map-missions-get" || args.value(1) == "nav-plan-preview" ||
+            args.value(1) == "nav-status");
+}
+
+// AutoNav Stop / Cancel: always allowed, jump the queue (see enqueue).
+bool navHalt(const QStringList& args)
+{
+    return args.value(0) == "companion" && (args.value(1) == "nav-stop" || args.value(1) == "nav-cancel");
+}
+
+// Requests a Stop / Cancel makes pointless: a queued Start (or load / preview) must never
+// run after the operator pressed Stop (companion: a stop must not be overtaken by an older start).
+bool navSuperseded(const QStringList& args)
+{
+    return args.value(0) == "companion" &&
+           QStringList{"nav-start", "nav-goto-load", "nav-mission-load", "nav-plan-preview"}.contains(args.value(1));
+}
+
+// The remote outcome of these is unknown if they time out or the reply is lost.
+bool navWrite(const QStringList& args)
+{
+    return args.value(0) == "companion" &&
+           QStringList{"nav-start", "nav-stop", "nav-cancel", "nav-goto-load", "nav-mission-load"}.contains(args.value(1));
 }
 
 bool mapStop(const QStringList& args)
@@ -50,6 +73,12 @@ int mapTimeoutS(const QStringList& args)
     if (a == "map-build-status") return 25;
     if (a == "map-places-get")   return 25;
     if (a == "map-places-put")   return 30;
+    if (a == "map-missions-get") return 25;
+    if (a == "map-missions-put") return 30;
+    if (a == "nav-plan-preview") return 50;
+    if (a == "nav-goto-load" || a == "nav-mission-load") return 30;
+    if (a == "nav-start")        return 25;
+    if (a == "nav-status" || a == "nav-stop" || a == "nav-cancel") return 20;
     if (a == "map-get")          return 240;  // companion: cold export up to 180 s + file fetch
     if (a == "map-record-stop")  return 85;   // companion: up to 60 s internal (MCAP finalise + bag info)
     return 0;
@@ -71,7 +100,11 @@ Permission permission(const QStringList& args)
             // Map build runs on ROZ-NAV2 (CPU only, no motion); map-get only reads a copy of the map.
             "map-build-start", "map-build-status", "map-build-stop", "map-get",
             // Places: a list of names/positions stored next to the map. No motion, no radio.
-            "map-places-get", "map-places-put"}.contains(action)) ||
+            "map-places-get", "map-places-put", "map-missions-get", "map-missions-put",
+            // AutoNav: runs armed by design. The ROVER refuses nav-start unless PX4 is armed AND in
+            // AutoNav AND its position is good; preview / loads never drive; stop / cancel only stop.
+            "nav-plan-preview", "nav-goto-load", "nav-mission-load",
+            "nav-start", "nav-status", "nav-stop", "nav-cancel"}.contains(action)) ||
         (group == "relay" && action == "wfb" &&
          QStringList{"refresh", "status", "logs", "view-config", "list-nics"}.contains(args.value(2)))) {
         return Permission::Allow;
@@ -211,6 +244,40 @@ PXLABSRequest* PXLABSCommandBus::enqueue(const QStringList& args, PXLABSRequest:
         });
         return req;
     }
+    // AutoNav Stop / Cancel: drop queued starts / loads / previews (they never ran), then run
+    // first. A running read is killed; anything else running (an in-flight start or load, or a
+    // write) is NOT killed (its outcome would be unknown): the stop also goes out at once in a
+    // separate process, and the queued stop runs again right after it (idempotent).
+    if (navHalt(args)) {
+        for (int i = _queue.size() - 1; i >= 0; --i) {
+            PXLABSRequest* q = _queue.at(i);
+            if (navSuperseded(q->args())) {
+                _queue.removeAt(i);
+                QTimer::singleShot(0, q, [q]() {
+                    q->_setComplete(true);
+                    emit q->failed(QStringLiteral("Cancelled: Stop was pressed before it was sent."));
+                    QTimer::singleShot(kRequestLingerMs, q, [q]() { q->deleteLater(); });
+                });
+            }
+        }
+        if (!_current) {
+            _queue.prepend(req);
+            _maybeStartNext();
+            return req;
+        }
+        int at = 0;
+        while (at < _queue.size() && navHalt(_queue.at(at)->args())) ++at;   // keep stop order
+        _queue.insert(at, req);
+        if (!_suppressCurrentFailure &&
+            (mapRead(_current->args()) || _current->priority() == PXLABSRequest::Background)) {
+            _suppressCurrentFailure = true;
+            _process->kill();
+        } else if (!navHalt(_current->args())) {
+            _sendNow(args);
+        }
+        return req;
+    }
+
     if (!_current && _queue.isEmpty()) {
         _startRequest(req);
         return req;
@@ -227,6 +294,10 @@ PXLABSRequest* PXLABSCommandBus::enqueue(const QStringList& args, PXLABSRequest:
                 at = i + 1;
             }
         }
+        // ...and never ahead of a queued AutoNav Stop / Cancel (Codex R14-1).
+        int halts = 0;
+        while (halts < _queue.size() && navHalt(_queue.at(halts)->args())) ++halts;
+        at = std::max(at, halts);
         _queue.insert(at, req);
         if (at == 0 && _current && !_suppressCurrentFailure &&
             (mapRead(_current->args()) || _current->priority() == PXLABSRequest::Background)) {
@@ -340,7 +411,7 @@ void PXLABSCommandBus::_launch(PXLABSRequest* req, bool recoveryConfirmed)
                 return; // Keep ownership of the queue until the CLI exits.
             }
             if (req->args().value(1) == "reboot" || req->args().value(1) == "shutdown" ||
-                req->args().value(0) == "services") {
+                req->args().value(0) == "services" || navWrite(req->args())) {
                 _markUnknown(req, QStringLiteral("Command timed out. Verify remote state before retrying."));
             } else {
                 req->_appendOutput(QStringLiteral("Command timed out."));
@@ -348,6 +419,29 @@ void PXLABSCommandBus::_launch(PXLABSRequest* req, bool recoveryConfirmed)
             _process->kill();
         }
     });
+}
+
+// Fire-and-forget copy of a Stop / Cancel, outside the queue (no result to QML: the queued
+// request reports). Killed after 20 s. The rover handles it within ~0.1 s of arrival.
+void PXLABSCommandBus::_sendNow(const QStringList& args)
+{
+    auto* p = new QProcess(this);
+    const QString cli = cliPath();
+    if (cli.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive)) {
+        p->setProgram(cli);
+        p->setArguments(args);
+    } else {
+        p->setProgram(pythonPath());
+        p->setArguments(QStringList{cli} + args);
+    }
+    connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), p, &QObject::deleteLater);
+    connect(p, &QProcess::errorOccurred, p, [p](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart) p->deleteLater();
+    });
+    QTimer::singleShot(20000, p, [p]() { p->kill(); });
+    p->start();
+    p->closeWriteChannel();
+    emit navHaltSentNow(args.value(1));
 }
 
 void PXLABSCommandBus::_markUnknown(PXLABSRequest* req, const QString& reason)
@@ -418,6 +512,12 @@ void PXLABSCommandBus::_onFinished(int exitCode, QProcess::ExitStatus status)
     if (!ok && _current && (radioActive() || _current->args().value(1) == "reboot" ||
                              _current->args().value(1) == "shutdown")) {
         _markUnknown(_current, QStringLiteral("Remote state unverified. Check both ends before retrying."));
+    }
+    // CLI exit 4 (companion did not answer) or a crash / kill after dispatch: an AutoNav start / stop /
+    // load may or may not have arrived (Codex R14D-1).
+    if (!ok && _current && navWrite(_current->args()) &&
+        (status != QProcess::NormalExit || exitCode == 4)) {
+        _markUnknown(_current, QStringLiteral("AutoNav command: the rover did not answer. Check the rover state."));
     }
     if (_current && _current->outcomeUnknown()) {
         err = QStringLiteral("OUTCOME UNKNOWN — verify remote state before retrying.");

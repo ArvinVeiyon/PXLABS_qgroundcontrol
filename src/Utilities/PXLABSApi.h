@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 #include <QVariantMap>
@@ -238,6 +239,52 @@ public:
                              PXLABSRequest::Interactive, json.toUtf8());
     }
 
+    // Saved missions of a map, stored on the rover (companion 2026-12-24): whole set.
+    Q_INVOKABLE PXLABSRequest* mapMissionsGet(const QString& name)
+    {
+        return _run({_name, QStringLiteral("map-missions-get"), QStringLiteral("--name=") + name});
+    }
+    Q_INVOKABLE PXLABSRequest* mapMissionsPut(const QString& name, const QString& json)
+    {
+        return _bus->enqueue({_name, QStringLiteral("map-missions-put"), QStringLiteral("--name=") + name},
+                             PXLABSRequest::Interactive, json.toUtf8());
+    }
+
+    // AutoNav (companion rover_nav_manager, contract "Navigation" 2026-12-24).
+    // Preview and loads NEVER drive. Only navStart() can, and the rover refuses it unless
+    // PX4 is armed AND in AutoNav AND its position is good. JSON goes on stdin.
+    Q_INVOKABLE PXLABSRequest* navPlanPreview(const QString& map, const QString& json)
+    {
+        return _bus->enqueue({_name, QStringLiteral("nav-plan-preview"), QStringLiteral("--name=") + map},
+                             PXLABSRequest::Interactive, json.toUtf8());
+    }
+    Q_INVOKABLE PXLABSRequest* navGotoLoad(const QString& map, const QString& json)
+    {
+        return _bus->enqueue({_name, QStringLiteral("nav-goto-load"), QStringLiteral("--name=") + map},
+                             PXLABSRequest::Interactive, json.toUtf8());
+    }
+    Q_INVOKABLE PXLABSRequest* navMissionLoad(const QString& map, const QString& json)
+    {
+        return _bus->enqueue({_name, QStringLiteral("nav-mission-load"), QStringLiteral("--name=") + map},
+                             PXLABSRequest::Interactive, json.toUtf8());
+    }
+    // guardJson: {"plan_id","stop_seq"} from the status the operator saw (rover refuses a start
+    // that a later stop or another plan made stale). Always sent ("{}" = none) so stdin closes.
+    Q_INVOKABLE PXLABSRequest* navStart(const QString& guardJson = QStringLiteral("{}"))
+    {
+        return _bus->enqueue({_name, QStringLiteral("nav-start")}, PXLABSRequest::Interactive,
+                             (guardJson.isEmpty() ? QStringLiteral("{}") : guardJson).toUtf8());
+    }
+    Q_INVOKABLE PXLABSRequest* navStatus() { return _run({_name, QStringLiteral("nav-status")}); }
+    // Stop / Cancel jump the queue; the bus also sends them at once in a separate
+    // process when the queue is busy with something it must not kill (see PXLABSCommandBus).
+    Q_INVOKABLE PXLABSRequest* navStop()   { return _run({_name, QStringLiteral("nav-stop")}); }
+    Q_INVOKABLE PXLABSRequest* navCancel() { return _run({_name, QStringLiteral("nav-cancel")}); }
+    // nav-status in a loop over one SSH session: the rover's keep-alive. QML must call
+    // send("hb") every 0.5 s; without it the rover-side loop ends within ~2 s and the
+    // rover holds (link_lost). Own process, not the command queue. stop() when done.
+    Q_INVOKABLE PXLABSStream* navWatch();
+
     // Export a saved map (PNG + YAML) and fetch it to this PC (companion R4).
     // Prints one JSON line with local file paths; the PNG sha256 is verified.
     // Runs in its OWN process (not the command queue): a cold export can take
@@ -249,7 +296,7 @@ public:
     Q_INVOKABLE PXLABSStream* mapLive();
 
 private:
-    PXLABSStream* _spawn(QStringList args);
+    PXLABSStream* _spawn(QStringList args, bool keepStdin = false);
 
 public:
 
@@ -358,6 +405,13 @@ public:
     PXLABSRelayNode*     relay()     const { return _relay; }
     bool radioActive() const { return _bus->radioActive(); }
     Q_INVOKABLE void confirmRecovery(int id, bool allowed) { _bus->confirmRecovery(id, allowed); }
+    // Monotonic milliseconds (never jumps with the PC clock). AutoNav keep-alive timing (Codex R14E-2).
+    Q_INVOKABLE double monoMs() const
+    {
+        static QElapsedTimer t;
+        if (!t.isValid()) t.start();
+        return static_cast<double>(t.elapsed()) + 1.0;
+    }
     bool                 busy()      const { return _bus->busy(); }
     QString              cliPath()   const { return _bus->cliPath(); }
     QString              pythonPath() const { return _bus->pythonPath(); }

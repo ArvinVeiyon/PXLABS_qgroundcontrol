@@ -18,12 +18,16 @@ class PXLABSStream : public QObject
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
 
 public:
-    PXLABSStream(const QString& program, const QStringList& arguments, QObject* parent = nullptr);
+    // keepStdin: leave the process stdin open so QML can send() lines (nav-watch heartbeat).
+    PXLABSStream(const QString& program, const QStringList& arguments, QObject* parent = nullptr,
+                 bool keepStdin = false);
     ~PXLABSStream() override;
 
     bool running() const { return _process && _process->state() != QProcess::NotRunning; }
 
     Q_INVOKABLE void stop();
+    // Write one line to the process stdin (only with keepStdin). Ignored when not running.
+    Q_INVOKABLE void send(const QString& text);
 
 signals:
     void line(const QString& text);                         // one stdout line, no newline
@@ -41,4 +45,6 @@ private:
     bool       _stopping = false;
     bool       _done     = false;
     bool       _deleteScheduled = false;
+    bool       _keepStdin = false;
+    QByteArray _pendingLine;   // newest line sent before the process was running (Codex R14C-2)
 };

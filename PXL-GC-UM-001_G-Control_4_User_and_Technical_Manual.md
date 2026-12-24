@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | PXL-GC-UM-001 |
-| Revision | B (draft for operator review) |
+| Revision | D (draft for operator review) |
 | Date | 2026-12-24 |
 | Applies to | G-Control 4.0.0, tag `PXLABS-v4.0.0-rc8` (commit `9c29d0587`) and later local builds |
 | Base | QGroundControl 5.1.5 (tag `qgc-v5.1.5-base`) |
@@ -17,6 +17,8 @@
 |---|---|---|
 | A | 2026-12-24 | First issue. Common manual for G-Control 4; Indoor chapter (§6) written in full. Outdoor AutoNav (§7) recorded as agreed design, not built. |
 | B | 2026-12-24 | §6.10: rover command names and behaviour from the companion reply (`2026-12-24_reply_start_sequence_and_nav_commands.md`); §13 open items updated. |
+| C | 2026-12-24 | HOLD button removed (operator: awkward); stop = RC mode switch or kill switch. Throttle-drop test renamed **AutoNav stop test** and defined (§2.5). Plan is kept after a stop, PX4 Mission style (operator decision); §9 withdrawn. |
+| D | 2026-12-24 | AutoNav controls built in G-Control (§6.9): path preview, Send, slide Start, STOP (plan kept), Cancel, keep-alive status stream. Rover side still not deployed. §6.7, §10, §12, §13 updated. |
 
 ---
 
@@ -35,14 +37,13 @@
 | Live lidar view (mount-corrected, heading-up) | rover | Built, operator-checked 2026-12-24 |
 | Fly View indoor map (Auto / Indoor / Outdoor), clean floor plan | rover | Built, operator-checked 2026-12-24 |
 | Named places (stored on the rover) | rover | Built, operator-checked (5 places on `house_map_v5`) |
-| Mission editor | rover | Built — **editor only, cannot run** |
-| HOLD button | PX4 ground rover | Built — **disarmed smoke test pending** |
-| AutoNav "Go here" panel | rover | Built — **Go button disabled** |
+| Mission editor | rover | Built (stored on this PC); runs from the AutoNav panel |
+| AutoNav panel: Go here / Mission, preview, Send, Start, STOP, Cancel | rover | Built in G-Control — **rover side not deployed** (§6.9) |
 | Rover localisation on a saved map (`map_pose`) | rover | Not available (companion) |
-| Autonomous drive (Go / Start / mission run) | rover | **Not built** — see §6.10 |
+| Autonomous drive (companion `rover_nav_manager`) | rover | Built offline, **not deployed** — see §6.10 |
 | Outdoor AutoNav | rover | Design agreed (§7), not built |
 
-> **WARNING** — No function in this revision drives the rover autonomously. Every rover movement described in this manual is made by the operator in **Manual** mode with the RC transmitter.
+> **WARNING** — The AutoNav **Start** slide (§6.9) can make the rover drive once the companion's nav manager is deployed. Until then the rover answers `nav manager not running` and nothing moves. Do not arm in AutoNav before the AutoNav stop test (§2.5) has passed with the wheels off the ground.
 
 ---
 
@@ -53,11 +54,27 @@
 2.2 The **RC kill switch (channel 12)** is the only stop that does not depend on the data link or on G-Control. Know where it is before every test.
 
 2.3 Do not arm the rover in any autonomous mode (AutoNav, Mission, Return) until all of these tests have passed and are recorded:
-- the throttle-drop test with the wheels off the ground (does the rover keep its last throttle when PX4 leaves AutoNav?)
-- HOLD from G-Control: first disarmed, then armed with the wheels off the ground
+- the **AutoNav stop test**, wheels off the ground (§2.5)
 - the outdoor safety tests: RC loss, kill switch, standoff
 
 2.4 Mapping drives are done in **Manual** mode, slowly, with the operator watching the rover — not the screen.
+
+2.5 **AutoNav stop test** (bench, wheels off the ground, RC kill switch in hand). In AutoNav the companion, not the RC stick and not PX4's own mission logic, sends the speed commands. The test proves that the motors stop when that command path ends:
+
+| # | With AutoNav spinning the wheels | Expected |
+|---|---|---|
+| a | RC mode switch to Manual (sticks centred) | wheels stop at once |
+| b | RC mode switch to Hold | wheels stop at once |
+| c | nav manager frozen on ROZ-NAV2 (`kill -STOP`, run by the companion operator; then `kill -CONT`) | wheels stop within 0.3 s (motion permit timeout) |
+| d | disarm | wheels stop at once |
+| e | G-Control **Stop** (`nav-stop`) | wheels stop within ~0.1 s; plan kept, Start = continue |
+| f | Nav2 stops publishing (`controller_server` frozen, companion operator) | wheels stop within 0.5 s (`/cmd_vel` timeout) |
+
+2.5.1 Lines (a) and (b) answer the open PX4 question: does PX4 keep the last throttle when the mode changes? The companion cannot help there, because its commands no longer reach the motors.
+
+2.5.2 Lines (c) and (f) work only with the motion permit deployed (`autonav_mode`, `motion_permit.required:=true`). Without it a frozen manager does **not** stop the rover. Do not use `systemctl stop` for (c): that tests the polite cancel, not the guaranteed stop.
+
+2.5.3 Record the result and the time to stop for each line. Repeat after any PX4 or companion update that touches AutoNav.
 
 2.5 **Installers are run by the operator only.** Builds are handed over with the install command; nobody installs on the operator's PC on their behalf.
 
@@ -92,7 +109,7 @@
 | Bench, WFB through the laptop | `127.0.0.1` port `2222`, user `roz` | `127.0.0.1` port `2200`, user `pxlabs` |
 | Field, with the relay station | `10.5.6.101` port `2222`, user `roz` | `10.5.6.101` port `22`, user `vind-admin` |
 
-4.2 All indoor functions use the **companion SSH connection** and the bundled command-line tool `bin\tools\pxlabs_cli.exe`. Flight commands (arm, mode change, HOLD) use **MAVLink**, never SSH.
+4.2 All indoor functions use the **companion SSH connection** and the bundled command-line tool `bin\tools\pxlabs_cli.exe`. Flight commands (arm, mode change) use **MAVLink**, never SSH.
 
 4.3 If FPV video is missing although the link is up, check `streamEnabled=true` in the settings file (§3.4).
 
@@ -106,8 +123,6 @@
 
 5.3 **Map button** (top centre, rover only) — selects the Fly View map: *Auto*, *Indoor* or *Outdoor* (§6.8).
 
-5.4 **HOLD button** (bottom centre) — see §9.
-
 ---
 
 ## 6. Indoor operation (rover)
@@ -120,7 +135,7 @@
  Indoor tab / Fly View   ──SSH──▶   /home/roz/bin/rover-map   ──▶   recorder, map builder,
  pxlabs_cli.exe                     (record, build, list,              lidar (D500), depth
                                      map-get, live, places)            camera, ~/rover_data/maps
- HOLD, modes, arming     ─MAVLink─▶ PX4 flight controller
+ modes, arming          ─MAVLink─▶ PX4 flight controller
 ```
 
 6.1.1 Indoor work is done in four stages, always in this order:
@@ -225,9 +240,9 @@ To return to flying, press **◀ Fly**.
 | `Positions checked: confirm for this map version` | the map was rebuilt; check each place is still in the right spot, then confirm |
 | `This map has a rotated origin: places cannot be edited on it.` | not supported; use another map |
 
-### 6.7 Procedure E — Missions (editor only)
+### 6.7 Procedure E — Missions
 
-> **NOTE** — A mission here is a **plan only**. There is no Start or Go. The amber box *Editor only* says so on screen, and the Fly View note shows `Draft route <name>: order only, cannot run`.
+> **NOTE** — This tab only edits missions (stored on this PC). Run a mission from the Fly View AutoNav panel (§6.9). The dashed numbered route is the visiting order in straight lines; the real path comes from **Preview path**.
 
 6.7.1 Open a map and add its places first (§6.6). Then **Mission → New**.
 
@@ -255,17 +270,43 @@ To return to flying, press **◀ Fly**.
 
 6.8.3 The amber note line under the buttons always says what the picture is, for example: `Rover position on this map not available (relocalisation not running) · reference picture only`. Read it — **without relocalisation the rover is not drawn on the saved map.**
 
-### 6.9 "AutoNav: Go here" panel (Go disabled)
+### 6.9 Procedure G — AutoNav panel (Go here / Mission)
 
-6.9.1 On the saved-map view, the panel on the left lets you set a goal: **click the map** (a click, not a drag) or **Pick a place…**. A blue cross-hair marks the goal; **Clear** removes it.
+6.9.1 **Where:** Fly View → Map: Indoor (or Auto without GPS) → saved map view. The panel is on the left. It appears for a **ground rover** only.
 
-6.9.2 **▶ Go here** is **disabled**. The panel lists why under `Not available:`, for example:
-- `Rover not localised on this map (relocalisation)`
-- `Rover goto command not built yet (companion)`
-- `Safety tests pending: throttle-drop, armed HOLD`
-- `No ground rover connected`
+6.9.2 **Status line** (`Rover: …`) — from the rover's nav manager, refreshed about once a second. This stream is also the rover's **keep-alive**: if G-Control closes, hangs or loses the link, the rover holds after 5 s (`holding`, `G-Control link lost`). Typical lines:
 
-### 6.10 Autonomous start sequence (agreed design — NOT BUILT)
+| Shown | Meaning |
+|---|---|
+| `Rover nav: nav manager not running …` | rover side not deployed or not started: nothing can drive |
+| `idle (nothing loaded)` | no plan on the rover |
+| `plan loaded · <name>` | sent, rover not yet armed in AutoNav |
+| `in AutoNav, holding: slide Start` | armed in AutoNav, zero speed, waiting for Start |
+| `DRIVING · step 2/3 · 1.4 m left` | driving |
+| `stopped, plan kept · Stop pressed` | stopped; Start continues the same plan |
+| `waiting for a good position` | position not good enough; the rover waits |
+
+6.9.3 **Go here:** click the map (a click, not a drag) or **Pick a place…**. **Mission:** choose a mission made in Indoor → Mission (§6.7).
+
+6.9.4 **Preview path** — the rover plans the path from where it is now (for a mission: leg by leg, then from place to place). The path is drawn **blue**; orange = only part of a mission could be planned; grey = the preview belongs to another goal. A failed preview gives the reason, for example `goal is on an obstacle`, `no free path`, `goal outside the map`. Preview never moves the rover.
+
+6.9.5 **Send to rover** — needs a successful preview of exactly this goal / mission and the rover **disarmed in Manual**. The rover checks the plan again and stores it; it does not move. One exception while armed: during a running **Go here**, a new goal can be sent and confirmed with Start (re-target, no stop in between). Never over a running mission: Cancel it first.
+
+6.9.6 **Start** — the slide appears only when the rover reports `in AutoNav, holding: slide Start`. Otherwise `Start not available:` lists why (for example `Arm the rover (in Manual)`, `Switch to AutoNav`, `Rover would refuse: rover not localised on this map`). After a stop the slide reads `Slide to CONTINUE (step n)`.
+
+6.9.7 **■ STOP** — always available while a ground rover is connected. The rover stops at once and **keeps the plan**; slide Start to continue. Pressing it twice is harmless. G-Control sends it ahead of anything else; a Start still waiting to be sent is dropped. While the rover drives, or when its status is lost after driving, a red **■ AutoNav STOP** button also appears at the bottom centre of Fly View in every map view (also outdoor and picture-in-picture).
+
+6.9.7a The Start slide names the plan **on the rover** (`Slide to START <name>`, `Slide to CONTINUE <name> (step n)`). If that is not the goal or mission selected in the panel, an amber line says so: Send the selection first. Each Start carries the plan id and the stop counter G-Control showed; the rover refuses a Start that a later Stop or another plan made stale *(rover side requested 2026-12-24, not yet built)*.
+
+6.9.8 **Cancel plan** — the rover stops and the plan is **dropped**.
+
+6.9.9 Status `⚠ NO STATUS — rover may still be moving` — the status stream stopped after the rover was driving. G-Control stops the keep-alive at once (the rover holds within ~5 s) and reconnects. Watch the rover; STOP or use the RC if unsure.
+
+6.9.10 Feedback line (green / red) — the result of the last action. `⚠ … the rover did not answer` means the result is **unknown**: watch the rover and the status line; if unsure, STOP and use the RC.
+
+> **WARNING** — STOP, Cancel and the keep-alive depend on the data link. The RC mode switch (Manual or Hold) and the RC kill switch (channel 12) do not, and always come first in an emergency.
+
+### 6.10 Autonomous start sequence (G-Control built; rover side not deployed)
 
 6.10.1 Agreed with the operator on 2026-12-24 for "Go here" and missions, indoor and outdoor alike. **Arming never starts driving, and neither does switching to AutoNav. Only the operator's Start does.**
 
@@ -273,13 +314,15 @@ To return to flying, press **◀ Fly**.
 |---|---|---|---|
 | 1 | Manual, **disarmed** | choose a mission or "Go here"; check the planned path G-Control shows; press **Send to rover** | does not move; companion checks the plan |
 | 2 | Manual | **arm** | does not move (sticks centred) |
-| 3 | armed | switch to **AutoNav** (RC or G-Control) | **does not move**: companion holds zero speed; HOLD button appears |
+| 3 | armed | switch to **AutoNav** (RC or G-Control) | **does not move**: companion holds zero speed |
 | 4 | AutoNav, armed | **slide Start** in G-Control | drives, with path planning and obstacle avoidance |
-| any | — | **HOLD**, RC mode switch to Manual, or RC kill switch | stops |
+| any | AutoNav | **■ STOP** in G-Control | stops; the plan is **kept** |
+| any | — | RC mode switch to Manual or Hold, or RC kill switch | stops; the plan is **kept** |
+| 5 | armed, back in AutoNav | **slide Start** again | continues the same plan from where the rover is |
 
-6.10.2 This differs on purpose from PX4 Mission mode, where entering the mode starts the route at once.
+6.10.2 Setup is the same as PX4 Mission mode (plan and send in Manual, disarmed). One difference on purpose: in PX4, entering Mission mode starts the route at once; here entering AutoNav does not — only the Start slide does. As in PX4, a stopped plan stays loaded and can be continued.
 
-6.10.3 **Rover side (companion `rover_nav_manager`, ros2_ws `5145e1e`)** — built and tested offline, **not deployed on the rover**:
+6.10.3 **Rover side (companion `rover_nav_manager`, ros2_ws `1e3a4ab`, companion `a2afd5d`)** — built and tested offline, **not deployed on the rover**:
 
 | Command | Effect | Moves the rover? |
 |---|---|---|
@@ -287,17 +330,19 @@ To return to flying, press **◀ Fly**.
 | `goto-load` / `mission-load` | store and check a goal / mission; no Nav2 goal is created | no |
 | `nav-start` | start the loaded plan; refused unless armed, in AutoNav, plan loaded and position fresh | **yes** |
 | `nav-status` | state and reason; G-Control must call it at least every 1 s (keep-alive) | no |
+| `nav-stop` | stop now, keep the plan (Start = continue); idempotent | stops |
 | `nav-cancel` | cancel every goal, drop the plan | stops |
 
 6.10.4 Rover behaviour:
 - Armed in AutoNav with no started plan → zero velocity, state `waiting_start`.
-- A loaded plan is **dropped** after 10 min without Start, on cancel, on manager restart (reboot, map change) and on **any exit from AutoNav or disarm**. To continue after HOLD: Send again, then Start. *(Operator decision pending: keep this, or allow "Start again on the same plan".)*
+- A loaded plan is **kept** after a stop: leaving AutoNav, PX4 Hold, or disarm (operator decision 2026-12-24, PX4 Mission style). To continue: back to AutoNav, slide Start; the rover continues from its current position (Nav2 re-plans, no return to the first point). There is never an automatic resume.
+- A plan is dropped only on a new Send, on cancel, on manager restart (reboot, map change), or 10 min after Send if it was never started. *(Companion change requested 2026-12-24; the offline build `5145e1e` still drops the plan on AutoNav exit.)*
 - No `nav-status` for 5 s → state `holding`, reason `link_lost`.
 - "Go here" re-target while driving = new `goto-load` + Start confirm; the goal is swapped without a stop (not over a running mission — cancel it first).
 - Speed cap 0.30 m/s (Nav2 speed limit). Indoor goals only at this revision (no GPS goals yet).
 - **Motion permit** (built, not deployed): `autonav_mode` zeroes the motors within 0.3 s unless the manager is actively driving a leg. Needs the operator's go and a wheels-off test.
 
-> **CAUTION** — The motion permit works only *inside* AutoNav. Whether PX4 keeps the last throttle when it leaves AutoNav is still untested (§2.3, throttle-drop test).
+> **CAUTION** — The motion permit works only *inside* AutoNav. Whether PX4 stops the motors at once when it leaves AutoNav is still untested (§2.5, AutoNav stop test).
 
 6.10.5 Speed and time limits (proposed, **not yet confirmed**): 0.3 m/s indoor, 10 minutes per mission, 600 s longest wait. Final values will come from the companion (Nav2) and PX4 limits; G-Control will show them before Start and may allow a lower speed, never a higher one.
 
@@ -325,7 +370,6 @@ To return to flying, press **◀ Fly**.
 8.1 The drone flies **outdoor only** at this revision, with the normal QGC Plan View and PX4 Mission mode. Nothing in §6–§7 changes that.
 
 8.2 With the drone connected:
-- the HOLD button is not shown (ground rover only)
 - the Fly View map stays outdoor (`Map: Auto · Outdoor (not a rover)`)
 - AutoNav functions are ground-rover only
 - the Indoor tab talks to the companion set in Settings → PXLABS; it never sends anything to the drone's PX4
@@ -334,23 +378,9 @@ To return to flying, press **◀ Fly**.
 
 ---
 
-## 9. HOLD button reference
+## 9. (Withdrawn)
 
-9.1 **What it does:** one click asks PX4 to switch to **Hold** mode, over MAVLink (not SSH). There is no fallback command.
-
-9.2 **When it is shown:** PX4 ground rover only, **armed** and in a **non-manual mode** (AutoNav, Mission, Return, Hold, …). It is hidden when disarmed or in Manual, Acro, Stabilized or Position — the RC is in control there. A pending or failed result stays visible until it resolves.
-
-9.3 **Messages:**
-
-| Shown | Meaning |
-|---|---|
-| `Hold sent…` | command sent, waiting for PX4 |
-| `✓ PX4 reports Hold (check the wheels stopped)` | PX4 reported Hold after the click, same vehicle, link up |
-| `Already in Hold` | nothing sent |
-| `✗ Hold NOT confirmed: use the RC kill switch` | no confirmation within 3 s |
-| `No MAVLink link: use the RC kill switch` | the link is down; HOLD cannot work |
-
-> **WARNING** — HOLD depends on the data link. It does not replace the RC kill switch. The armed HOLD test (wheels off the ground) has not been done at this revision.
+9.1 The HOLD button was removed in revision C at the operator's request. Stop the rover with the RC mode switch (Manual or Hold) or the RC kill switch (§2.2).
 
 ---
 
@@ -364,11 +394,11 @@ To return to flying, press **◀ Fly**.
 | `FlyView/PXLABSMappingRecorder.qml` | recorder state machine (start/stop/status, sensor health) |
 | `FlyView/PXLABSMappingHud.qml` | Fly View recording window, MAP REC |
 | `FlyView/PXLABSMapLive.qml`, `PXLABSLiveCanvas.qml` | live lidar stream (lidar mount transform, heading-up) |
-| `FlyView/PXLABSFlyIndoorMap.qml` | Fly View indoor map, Auto/Indoor/Outdoor, Go-here panel |
+| `FlyView/PXLABSFlyIndoorMap.qml` | Fly View indoor map, Auto/Indoor/Outdoor, AutoNav panel and path drawing |
+| `FlyView/PXLABSNav.qml` | AutoNav controller (`mainWindow.autoNav`): keep-alive stream, preview, Send, Start, STOP, Cancel |
 | `FlyView/PXLABSCleanMap.qml` | clean floor-plan filter |
 | `FlyView/PXLABSPlaces.qml`, `PXLABSPlaceMarker.qml` | places model (rover storage) and marker |
 | `FlyView/PXLABSMissions.qml`, `PXLABSRouteCanvas.qml` | mission model (PC storage) and route drawing |
-| `FlyView/PXLABSHoldButton.qml` | HOLD button |
 | `Vehicle/Vehicle.h` | `groundRover` property (`[PXLABS]`) |
 | `Utilities/PXLABSApi.h`, `PXLABSCommandBus.cc`, `PXLABSStream.h` | calls to the bundled CLI, queue, timeouts |
 | `../tools/pxlabs_cli.py` | bundled CLI (`bin\tools\pxlabs_cli.exe`) |
@@ -385,6 +415,12 @@ All call `/home/roz/bin/rover-map` on the companion over SSH.
 | `map-get` | download a map into the local cache (SHA-256 checked) |
 | `map-live` | live lidar stream (display only) |
 | `map-places-get` / `map-places-put` | read / write the places of one map (max 256 KB, 500 places) |
+| `map-missions-get` / `map-missions-put` | read / write the missions stored on the rover (not used by the panel yet) |
+| `nav-plan-preview` / `nav-goto-load` / `nav-mission-load` | path preview, store a goal / mission (JSON on stdin, max 64 KB); never drive |
+| `nav-start` | start or continue the loaded plan (rover refuses unless armed, in AutoNav, position good) |
+| `nav-stop` / `nav-cancel` | stop and keep the plan / stop and drop it; jump the G-Control queue |
+| `nav-status` | one status reply |
+| `nav-watch` | status stream over one SSH session: `nav-status` in a loop that runs only while G-Control sends a heartbeat (every 0.5 s) on stdin; ends ~2 s after the last heartbeat |
 
 Exit codes: 0 OK, 1 unknown map, 2 bad input, 3 ROZ-NAV2 not reachable; SSH error or timeout = **outcome unknown** (G-Control then checks status instead of assuming).
 
@@ -412,9 +448,9 @@ Exit codes: 0 OK, 1 unknown map, 2 bad input, 3 ROZ-NAV2 not reachable; SSH erro
 | Qt | `E:\qgc-autonav-qt\6.11.1\msvc2022_64` |
 | Build | `cmake --build E:\g-control-build-5.1.5 --config Release --target G-Control` |
 | Test runtime | `E:\gc6-release\rc7-test\bin\G-Control.exe` (copy the built exe there) |
-| QML tests | `tools/tests/pxlabs_mapping/run_qml_tests.sh` (139 pass at RC8) |
-| CLI tests | `python3 -m unittest test_pxlabs_mapping_cli` (20 pass) |
-| Bus harness | `tools/tests/pxlabs_bus_harness/run.sh` |
+| QML tests | `tools/tests/pxlabs_mapping/run_qml_tests.sh` (162 pass, rev D) |
+| CLI tests | `python3 -m unittest test_pxlabs_mapping_cli` (31 pass) |
+| Bus harness | `tools/tests/pxlabs_bus_harness/run.sh` (mapping, 30 checks) and `run_nav.sh` (AutoNav Stop order + heartbeat, 14 checks) |
 | CLI build | PyInstaller with `tools/pxlabs_cli.spec`; copy `pxlabs_cli.exe` + `_internal` to `bin\tools\` |
 | Tags | `PXLABS-vX.Y.Z` releases, `PXLABS-vX.Y.Z-rcN` candidates; annotated; frozen once pushed |
 
@@ -450,9 +486,15 @@ Exit codes: 0 OK, 1 unknown map, 2 bad input, 3 ROZ-NAV2 not reachable; SSH erro
 | 12.7 | Add, move, face, rename, delete a place; reopen G-Control | places kept (stored on the rover) | ☐ |
 | 12.8 | Create a mission with 3 steps and waits; reopen G-Control | mission kept; route drawn in Indoor and Fly View | ☐ |
 | 12.9 | Fly View, rover with no GPS fix, Map = Auto | indoor map after ~5 s | ☐ |
-| 12.10 | Go-here panel: click the map, pick a place, Clear | marker moves; **▶ Go here stays disabled** with reasons | ☐ |
-| 12.11 | Rover disarmed, Manual | **HOLD button not shown** | ☐ |
-| 12.12 | Drone connected (when available) | outdoor map, no HOLD, no indoor switch | ☐ |
+| 12.10 | AutoNav panel, nav manager NOT deployed | `Rover nav: nav manager not running`; Preview / Send / Start not available; STOP answers with an error, nothing moves | ☐ |
+| 12.13 | Nav manager deployed, rover disarmed: Go here → Preview path | blue path drawn; reason shown for a goal on an obstacle | ☐ |
+| 12.14 | Send to rover (disarmed) | `✓ Sent`; status `plan loaded`; rover does not move | ☐ |
+| 12.15 | Arm in Manual, then AutoNav (wheels off the ground) | status `in AutoNav, holding: slide Start`; wheels still | ☐ |
+| 12.16 | AutoNav stop test (§2.5, a–f) | every line stops the wheels in the time given | ☐ |
+| 12.17 | Slide Start, then ■ STOP, then slide Continue | drives / stops with plan kept / continues | ☐ |
+| 12.18 | Close G-Control while driving (wheels off) | rover holds within ~7 s (`link_lost`) | ☐ |
+| 12.11 | Rover connected, any mode | no HOLD button in Fly View | ☐ |
+| 12.12 | Drone connected (when available) | outdoor map, no indoor switch | ☐ |
 
 ---
 
@@ -461,13 +503,14 @@ Exit codes: 0 OK, 1 unknown map, 2 bad input, 3 ROZ-NAV2 not reachable; SSH erro
 | # | Item | Owner |
 |---|---|---|
 | 13.1 | Relocalisation / `map_pose`: rover not shown on saved maps | companion |
-| 13.2 | Goal commands (`plan-preview`, `goto-load`, `mission-load`, `nav-start`, `nav-status`, `nav-cancel`): built offline, deploy needs operator go after mapping drive, reloc pass rule and wheels-off tests | companion + operator |
-| 13.3 | Path preview, Send, Start slide (kept disabled until deploy), keep-alive, live re-target in G-Control | G-Control (next) |
-| 13.11 | Rule after a stop: re-Send + Start (companion default) or Start again on the same plan | operator decision |
-| 13.4 | Throttle-drop test, HOLD disarmed and armed (wheels off) | operator + companion |
+| 13.2 | Rover nav manager + map-frame Nav2 + motion permit: built offline, deploy needs operator go after mapping drive, reloc pass rule and wheels-off tests | companion + operator |
+| 13.3 | AutoNav panel built (rev D); needs the evening bench test with the rover (§12.10–12.18) | operator |
+| 13.11 | Keep the plan after a stop + `nav-stop`: done by the companion (offline, `1e3a4ab`) | — |
+| 13.4 | AutoNav stop test (§2.5), wheels off | operator + companion |
 | 13.5 | Outdoor safety tests: RC loss, kill switch, standoff | operator |
 | 13.6 | Speed / time limits confirmed by the operator | operator |
 | 13.7 | GPS-degraded outdoor policy: change `EKF2_*` (shared with drone) or rover AutoNav code only | operator decision |
-| 13.8 | Missions stored on the rover instead of this PC | companion |
+| 13.8 | Missions stored on the rover (rover commands exist; panel still uses this PC's copy and sends the steps) | G-Control |
 | 13.9 | RGB-D 3D view from a real moving mapping drive | companion |
 | 13.10 | RC8 installer | G-Control, after runtime acceptance |
+| 13.12 | **Move to MAVLink (to plan, operator 2026-12-24):** AutoNav (preview, Send, Start, STOP, Cancel, status/keep-alive) and the other functions that use SSH today (mapping, places, missions, camera, WFB tools), so that everything runs over the one vehicle link. SSH stays only as a maintenance path. | G-Control + companion |

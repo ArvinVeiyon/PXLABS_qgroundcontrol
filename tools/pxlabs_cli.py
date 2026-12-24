@@ -83,6 +83,33 @@ MAP_DEADLINE_S.update({"map-build-start": 40, "map-build-status": 20, "map-build
 MAP_PLACES_ACTIONS = {"map-places-get": "places-get", "map-places-put": "places-put"}
 MAP_DEADLINE_S.update({"map-places-get": 20, "map-places-put": 25})
 MAP_PLACES_MAX_BYTES = 256 * 1024                  # companion limit
+# Saved missions per map (companion 2026-12-24, codex-work 17b7630): whole set, atomic.
+MAP_MISSIONS_ACTIONS = {"map-missions-get": "missions-get", "map-missions-put": "missions-put"}
+MAP_DEADLINE_S.update({"map-missions-get": 20, "map-missions-put": 25})
+
+# AutoNav navigation (companion rover_nav_manager, contract "Navigation", 2026-12-24).
+# Only nav-start can make the rover drive, and the rover refuses it unless PX4 is armed
+# AND in AutoNav AND the position is good. Loads / preview never drive. JSON on stdin.
+NAV_MAP_ACTIONS = {"nav-plan-preview": "plan-preview", "nav-goto-load": "goto-load",
+                   "nav-mission-load": "mission-load"}            # take <map> + JSON on stdin
+NAV_ACTIONS = {"nav-start": "nav-start", "nav-status": "nav-status",
+               "nav-stop": "nav-stop", "nav-cancel": "nav-cancel"}  # no arguments
+MAP_DEADLINE_S.update({"nav-plan-preview": 45, "nav-goto-load": 25, "nav-mission-load": 25,
+                       "nav-start": 20, "nav-status": 15, "nav-stop": 15, "nav-cancel": 15})
+NAV_MAX_BYTES = 64 * 1024
+# nav-watch: ONE SSH session in which the companion runs nav-status in a loop (the rover's
+# keep-alive, poll <= 1 s). One poll per heartbeat line G-Control writes (a number, the beat id);
+# the CLI forwards each beat at most once and never makes its own (Codex R14C-2). Before each
+# status the loop echoes the latest beat id ({"hb":"<id>"}), so G-Control can date every status by
+# when IT sent that beat: delayed or buffered output never counts as fresh (Codex R14C-3).
+# No beat for 2 s -> the remote read times out, the loop ends, the rover holds (link_lost).
+# Backlogged beats are drained (only the newest id is kept): a dead G-Control cannot keep it alive.
+NAV_WATCH_REMOTE = ("bash -c " + shlex.quote(
+    "while IFS= read -r -t 2 hb; do "
+    "while IFS= read -r -t 0.05 x; do hb=$x; done; "
+    "printf '{\"hb\":\"%s\"}\\n' \"${hb//[^0-9]/}\"; "
+    + MAP_CMD + " nav-status; done"))
+NAV_BEAT_RE = re.compile(r"[0-9]{1,12}")
 
 
 # ---------------------------------------------------------------------------
@@ -1175,6 +1202,115 @@ def map_get_fetch(ip, port, username, password, name):
     return 0
 
 
+def _nav_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) < 1e6
+
+
+def _nav_xy(d):
+    """x, y numbers; yaw absent, null or a number."""
+    return (isinstance(d, dict) and _nav_num(d.get("x")) and _nav_num(d.get("y")) and
+            (d.get("yaw") is None or _nav_num(d.get("yaw"))))
+
+
+def nav_validate(action, doc):
+    """Shape check before anything is sent (the rover validates fully). -> error text or ''."""
+    if not isinstance(doc, dict):
+        return "JSON must be one object"
+    if action in ("nav-plan-preview", "nav-goto-load"):
+        has_goal, has_place = "goal" in doc, "place" in doc
+        if has_goal == has_place:
+            return 'give exactly one of {"goal":{x,y,yaw}} or {"place":id}'
+        if has_goal and not _nav_xy(doc["goal"]):
+            return "goal needs numeric x, y (yaw number or null)"
+        if has_place and not (isinstance(doc["place"], str) and 0 < len(doc["place"]) <= 80):
+            return "place must be a place id"
+        if "start" in doc and (action != "nav-plan-preview" or not _nav_xy(doc["start"])):
+            return "start (plan-preview only) needs numeric x, y"
+        return ""
+    if action == "nav-mission-load":
+        if ("mission" in doc) == ("steps" in doc):
+            return 'give exactly one of {"mission":id} or {"steps":[...]}'
+        if "mission" in doc:
+            return "" if isinstance(doc["mission"], str) and 0 < len(doc["mission"]) <= 80 else "mission must be an id"
+        steps = doc["steps"]
+        if not isinstance(steps, list) or not 1 <= len(steps) <= 100:
+            return "steps must be a list of 1-100 steps"
+        for st in steps:
+            if not isinstance(st, dict) or not (_nav_num(st.get("wait_s", 0)) and 0 <= st.get("wait_s", 0) <= 600):
+                return "each step needs wait_s 0-600"
+            if ("place" in st) == ("x" in st or "y" in st):
+                return "each step needs a place id or x, y"
+            if "place" in st and not (isinstance(st["place"], str) and st["place"]):
+                return "place must be a place id"
+            if "place" not in st and not _nav_xy(st):
+                return "step x, y must be numbers"
+        return ""
+    return "unexpected input"
+
+
+def ssh_stream_heartbeat(host, port, username, password, command):
+    """Like ssh_stream_lines, but keeps the remote stdin open. Each beat id G-Control writes to OUR
+    stdin is forwarded once (only the newest if several are waiting); nothing is ever sent on our own.
+    Our stdin closed -> close the session."""
+    ssh = _trusted_client()
+    lock = threading.Lock()
+    state = {"pending": None, "eof": False}
+
+    def pump():
+        try:
+            for line in sys.stdin:
+                beat = line.strip()
+                if NAV_BEAT_RE.fullmatch(beat):
+                    with lock:
+                        state["pending"] = beat
+        finally:
+            state["eof"] = True
+
+    threading.Thread(target=pump, daemon=True).start()
+    try:
+        ssh.connect(host, int(port), username, password, timeout=10,
+                    banner_timeout=10, auth_timeout=10, channel_timeout=10)
+        transport = ssh.get_transport()
+        transport.set_keepalive(2)
+        channel = transport.open_session(timeout=10)
+        channel.exec_command(command)
+        buf = b""
+        last_rx = time.monotonic()
+        while True:
+            if state["eof"]:
+                return 0                                   # G-Control closed us: end the session
+            with lock:
+                beat, state["pending"] = state["pending"], None
+            if beat is not None:
+                channel.sendall(beat.encode() + b"\n")
+            if channel.recv_ready():
+                data = channel.recv(65536)
+                if data:
+                    last_rx = time.monotonic()
+                    buf += data
+                    while b"\n" in buf:
+                        line, buf = buf.split(b"\n", 1)
+                        sys.stdout.write(line.decode(errors="ignore") + "\n")
+                    sys.stdout.flush()
+            if channel.recv_stderr_ready():
+                sys.stderr.write(channel.recv_stderr(65536).decode(errors="ignore"))
+                sys.stderr.flush()
+            if channel.exit_status_ready() and not channel.recv_ready():
+                return channel.recv_exit_status()
+            if not transport.is_active() or time.monotonic() - last_rx > 15:
+                print("ERROR: nav status stream lost (no data for 15 s)", file=sys.stderr, flush=True)
+                return MAP_EXIT_SSH
+            time.sleep(0.02)
+    except Exception as e:
+        print(f"SSH error: {e}", file=sys.stderr, flush=True)
+        return MAP_EXIT_SSH
+    finally:
+        try:
+            ssh.close()
+        except Exception:
+            pass
+
+
 def companion_actions(args, cfg):
     ip, port = pick_companion_host(cfg)
     username = cfg.get("username", "roz")
@@ -1213,6 +1349,63 @@ def companion_actions(args, cfg):
             print("ERROR: map name must be 1-40 chars: letters, digits, _ or -", file=sys.stderr)
             return 2
         return map_get_fetch(ip, port, username, password, args.name)
+
+    if action == "nav-watch":
+        return ssh_stream_heartbeat(ip, port, username, password, NAV_WATCH_REMOTE)
+
+    if action in NAV_MAP_ACTIONS or action in NAV_ACTIONS or action in MAP_MISSIONS_ACTIONS:
+        argv = [MAP_CMD, {**NAV_MAP_ACTIONS, **NAV_ACTIONS, **MAP_MISSIONS_ACTIONS}[action]]
+        data = None
+        if action in NAV_MAP_ACTIONS or action in MAP_MISSIONS_ACTIONS:
+            name = args.name or ""
+            if not MAP_LABEL_RE.fullmatch(name):
+                print("ERROR: map name must be 1-40 chars: letters, digits, _ or -", file=sys.stderr)
+                return 2
+            argv.append(name)
+        if action == "nav-start":
+            # Optional guard for the rover (requested 2026-12-24): {"plan_id": str, "stop_seq": int} from
+            # the status G-Control showed. The rover refuses the start if a stop came after it or the plan
+            # changed. Always one JSON object on stdin ("{}" = no guard).
+            raw = sys.stdin.buffer.read(4097)
+            try:
+                guard = json.loads(raw.decode("utf-8") or "{}")
+            except Exception:
+                guard = None
+            # Both required (Codex R14B-1): no unguarded start from G-Control's CLI.
+            if (not isinstance(guard, dict) or len(raw) > 4096 or set(guard) != {"plan_id", "stop_seq"} or
+                    ("plan_id" in guard and not (isinstance(guard["plan_id"], str) and 0 < len(guard["plan_id"]) <= 80)) or
+                    ("stop_seq" in guard and not (isinstance(guard["stop_seq"], int) and not isinstance(guard["stop_seq"], bool)))):
+                print("ERROR: nav-start input must be {\"plan_id\": str, \"stop_seq\": int} (both required)", file=sys.stderr)
+                return 2
+            data = json.dumps(guard, separators=(",", ":")).encode("utf-8")
+        if action in NAV_MAP_ACTIONS or action == "map-missions-put":
+            limit = MAP_PLACES_MAX_BYTES if action == "map-missions-put" else NAV_MAX_BYTES
+            data = sys.stdin.buffer.read(limit + 1)
+            if len(data) > limit:
+                print("ERROR: JSON input too large", file=sys.stderr)
+                return 2
+            try:
+                doc = json.loads(data.decode("utf-8"))
+            except Exception:
+                print("ERROR: input must be one JSON object on stdin", file=sys.stderr)
+                return 2
+            if action == "map-missions-put":
+                if not isinstance(doc, dict) or doc.get("map") != args.name or not isinstance(doc.get("missions"), list):
+                    print("ERROR: missions JSON must be {\"map\": <name>, \"missions\": [...]} for this map", file=sys.stderr)
+                    return 2
+            else:
+                bad = nav_validate(action, doc)
+                if bad:
+                    print("ERROR: " + bad, file=sys.stderr)
+                    return 2
+            data = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+        until = time.monotonic() + MAP_DEADLINE_S[action]
+        ok, out, err, st = ssh_exec(ip, port, username, password,
+                                    " ".join(shlex.quote(a) for a in argv), until=until, input_bytes=data)
+        if not out and err.startswith("SSH error"):
+            print(err.strip() + "\nOUTCOME UNKNOWN: the companion did not answer.", file=sys.stderr, flush=True)
+            return MAP_EXIT_SSH
+        return run_cmd(ok, out, err, st)
 
     if action in MAP_PLACES_ACTIONS:
         name = args.name or ""
@@ -1729,7 +1922,9 @@ def main():
         "reboot", "shutdown", "ssh-terminal",
         "map-record-start", "map-record-status", "map-record-stop", "map-list",
         "map-build-start", "map-build-status", "map-build-stop", "map-get", "map-live",
-        "map-places-get", "map-places-put",
+        "map-places-get", "map-places-put", "map-missions-get", "map-missions-put",
+        "nav-plan-preview", "nav-goto-load", "nav-mission-load",
+        "nav-start", "nav-status", "nav-stop", "nav-cancel", "nav-watch",
     ])
     p_comp.add_argument("--swap",       action="store_true", help="swap camera mapping")
     p_comp.add_argument("--device",     default=None, help="camera device path or stable id/alias (no default — "
@@ -1739,7 +1934,7 @@ def main():
     p_comp.add_argument("--format",     default="MJPG",        help="pixel format e.g. MJPG or UYVY")
     p_comp.add_argument("--all",        action="store_true",   help="camera-list: include non-streamable nodes; map-list: every map, not only G-Control's")
     p_comp.add_argument("--id",         default="",            help="camera-set-alias: stable camera id")
-    p_comp.add_argument("--name",       default="",            help="camera-set-alias: alias (1-32 chars); map-get / map-places-*: map name")
+    p_comp.add_argument("--name",       default="",            help="camera-set-alias: alias (1-32 chars); map-get / map-places-* / map-missions-* / nav-*-load / nav-plan-preview: map name")
     p_comp.add_argument("--primary",    default="",            help="camera-apply: primary camera id/alias/dev")
     p_comp.add_argument("--secondary",  default="",            help="camera-apply: secondary PiP camera id/alias/dev")
     p_comp.add_argument("--label",      default="",            help="map-record-start: recording label (letters, digits, _ -)")
