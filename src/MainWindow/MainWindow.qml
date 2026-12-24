@@ -461,7 +461,7 @@ ApplicationWindow {
     property alias mappingLive: _mappingLive
     PXLABSMapLive {
         id: _mappingLive
-        wanted: (indoorView.visible && indoorView.liveOn && indoorView._canvasMode === "live") ||
+        wanted: (indoorView.visible && indoorView._canvasMode === "live") ||
                 (flyView.visible && _mappingRecorder.flyIndoorLive) ||
                 (flyView.visible && _mappingRecorder.hudOpen && _mappingRecorder.hudLidar &&
                  (_mappingRecorder.recState === "recording" ||
@@ -475,6 +475,7 @@ ApplicationWindow {
         visible:        false
         recorder:       _mappingRecorder
         live:           _mappingLive
+        nav:            _autoNav
         places:         _mappingPlaces
         missions:       _mappingMissions
     }

@@ -203,6 +203,25 @@ TestCase {
         feed(st("waiting_start", ready))
         compare(nav.startBlockers(), [])
     }
+    function test_position_problem_says_why() {
+        verify(nav.positionProblem("m1").length > 0)
+        connect("idle")
+        compare(nav.positionProblem("m1"), "")
+        verify(nav.positionProblem("other").indexOf("m1") >= 0)
+        const cases = { confirming: "confirming", no_match: "finding position", position_jump: "jumped" }
+        for (const k in cases) {
+            feed(st("idle", { localised: false, loc_reason: k }))
+            verify(nav.positionProblem("m1").indexOf(cases[k]) >= 0, k)
+        }
+        feed(st("idle", { pose: null }))
+        verify(nav.positionProblem("m1").length > 0)
+        // A setup fault blocks Start even when everything else is ready.
+        feed(st("waiting_start", { plan_loaded: true, plan: { kind: "goto", plan_id: "a" }, setup_problem: "motion_permit_not_enforced" }))
+        verify(nav.positionProblem("m1").indexOf("permit") >= 0)
+        verify(nav.startBlockers().join(" ").indexOf("permit") >= 0)
+        feed('{"ok":false,"error":"nav manager not running (no spool)"}')
+        verify(nav.positionProblem("m1").indexOf("navigation not running") >= 0)
+    }
     function test_start_unknown_outcome_warns() {
         connect("waiting_start", { plan_loaded: true, plan: { kind: "goto", plan_id: "a" } })
         nav.start(nav.startGuard())

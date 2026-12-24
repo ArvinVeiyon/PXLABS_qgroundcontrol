@@ -385,6 +385,19 @@ Item {
     // True only while the rover reports an accepted map match in the last seconds. RTAB-Map publishes a
     // pose BEFORE its first match too (metres wrong), so a pose alone never counts as a position.
     readonly property bool localised: fresh && status.localised === true
+    // Why the rover is not drawn on `mapName`; "" = its position on that map is confirmed.
+    function positionProblem(mapName) {
+        if (!wanted) return qsTr("no ground rover connected")
+        if (!fresh) return managerError.indexOf("not running") >= 0 ? qsTr("navigation not running on the rover")
+                         : managerError.length ? managerError : qsTr("no navigation status from the rover")
+        if (status.setup_problem) return reasonText(status.setup_problem)
+        if (typeof status.localised !== "boolean") return qsTr("rover does not report it: update the companion")
+        if (!localised) return status.loc_reason ? reasonText(status.loc_reason) : qsTr("not found on this map yet")
+        if (status.map !== mapName) return qsTr("rover uses the map %1").arg(status.map || "?")
+        if (status.pos_source !== "map" || !status.pose || typeof status.pose.x !== "number" || typeof status.pose.y !== "number" ||
+            typeof status.pose.yaw !== "number") return qsTr("no position in the status")
+        return ""
+    }
     function startBlockers() {
         const r = []
         if (!wanted) { r.push(qsTr("No ground rover connected")); return r }
@@ -392,7 +405,9 @@ Item {
         if (unresolvedStopSeq !== null) { r.push(qsTr("Last Start outcome unknown: press STOP first (it settles the old Start)")); return r }
         if (startGuard() === null) r.push(qsTr("Rover nav manager has no start guard (plan_id + stop_seq): update the companion"))
         if (typeof status.localised !== "boolean") r.push(qsTr("Rover does not report if its position is known: update the companion"))
-        else if (!localised) r.push(qsTr("Rover position not found on this map yet: drive a little in Manual"))
+        else if (!localised) r.push(qsTr("Rover position not found on this map yet: drive a little in Manual")
+                               + (status.loc_reason ? " (" + reasonText(status.loc_reason) + ")" : ""))
+        if (status.setup_problem) r.push(qsTr("Rover setup fault: %1").arg(reasonText(status.setup_problem)))
         if (!planLoaded) r.push(qsTr("Nothing loaded: preview and Send a plan first"))
         const retarget = navState === "running" && plan !== null && plan.kind === "goto" && job !== null && job.kind === "goto" && newPlanOverJob
         if (planLoaded && navState !== "waiting_start" && !retarget) {
@@ -514,6 +529,20 @@ Item {
             px4_not_in_autonav: qsTr("PX4 not in AutoNav"), not_armed: qsTr("not armed"),
             not_localised: qsTr("rover not localised on this map"), no_eph: qsTr("no position accuracy"),
             eph_too_high: qsTr("position accuracy too poor"),
+            stale_start: qsTr("a stop came after this Start"), plan_changed: qsTr("the plan changed"),
+            // why the rover does not know its position (loc_reason)
+            rtabmap_silent: qsTr("map matching not running"), confirming: qsTr("match found, confirming"),
+            no_match: qsTr("finding position, can take 30 s"), match_too_old: qsTr("last map match too old"),
+            position_jump: qsTr("position jumped"), rtabmap_restarted: qsTr("map matching restarted"),
+            two_localisers: qsTr("two position sources running"), tf_mismatch: qsTr("position data does not agree"),
+            pose_stale: qsTr("position data too old"),
+            // setup faults on the rover: the operator cannot fix these from G-Control
+            rtabmap_not_verified: qsTr("map matching setup not verified"),
+            map_server_not_verified: qsTr("navigation map not verified"),
+            autonav_not_verified: qsTr("AutoNav setup not verified"),
+            motion_permit_not_enforced: qsTr("motion permit not active"),
+            position_wait_not_enabled: qsTr("position wait not active"),
+            goal_not_settled: qsTr("the old goal did not end"), nav2_gone: qsTr("navigation stopped responding"),
             GOAL_OUTSIDE_MAP: qsTr("goal outside the map"), GOAL_OCCUPIED: qsTr("goal is on an obstacle"),
             START_OCCUPIED: qsTr("start is on an obstacle"), NO_VALID_PATH: qsTr("no free path"),
             TIMEOUT: qsTr("planner timed out")
