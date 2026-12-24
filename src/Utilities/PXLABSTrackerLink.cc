@@ -253,7 +253,19 @@ QString PXLABSTrackerLink::launchStation()
         program = QStringLiteral("cmd.exe");
         args << QStringLiteral("/c") << QDir::toNativeSeparators(file);
     }
-    if (!QProcess::startDetached(program, args, workDir)) {
+    QProcess process;
+    process.setProgram(program);
+    process.setArguments(args);
+    process.setWorkingDirectory(workDir);
+#ifdef Q_OS_WIN
+    // Qt lets a detached child inherit our handles. The app outlives G-Control, so it would keep the
+    // video port (UDP 5600) in use and the next G-Control would get no video.
+    process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* a) {
+        a->inheritHandles = false;
+        a->startupInfo->dwFlags &= ~DWORD(STARTF_USESTDHANDLES);
+    });
+#endif
+    if (!process.startDetached()) {
         return tr("Tracker Station could not be started:\n%1").arg(QDir::toNativeSeparators(file));
     }
     _launched.start();

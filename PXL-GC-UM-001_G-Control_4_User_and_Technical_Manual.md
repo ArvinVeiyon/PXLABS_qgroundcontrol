@@ -544,6 +544,7 @@ Exit codes: 0 OK, 1 unknown map, 2 bad input, 3 ROZ-NAV2 not reachable; SSH erro
 | **Start mapping** refused or not available | a map build is running | wait for the end of the build (§6.4.3) |
 | Start not available: `Rover does not report if its position is known: update the companion` | the rover still runs the old nav manager | deploy the companion update (§13.21) |
 | Start not available: `Rover position not found on this map yet` | no accepted map match in the last 5 s | wait at least 30 s; if it stays, drive a little in Manual |
+| Video gone after G-Control was reopened, other data OK | a program started by an older build (Tracker Station) still holds the video port UDP 5600 | end the leftover `pythonw.exe` in Task Manager or restart the PC, then reopen G-Control; fixed for apps started by the `TRK` chip |
 | `TRK OFF` | tracker bridge not running (it starts by itself only in cluster mode) | start the bridge, see the Tracker Station manual |
 | `Comp` grey/red, Indoor says companion not reachable | WFB link or SSH address | check the link chips and Settings → PXLABS (§4.1) |
 | Sensor row `not measured` after reconnect | status not refreshed | press **Check status** |
