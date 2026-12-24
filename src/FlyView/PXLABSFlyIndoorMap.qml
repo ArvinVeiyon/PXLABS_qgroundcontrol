@@ -119,7 +119,9 @@ Item {
     readonly property var _livePose: live !== null && live.mapPoseFresh && _mv !== null && live.mapPose.map === _mv.name ? live.mapPose : null
     readonly property var _navPose: nav !== null && nav.fresh && _mv !== null && nav.status.pos_source === "map" &&
                                     nav.status.map === _mv.name && nav.status.pose && typeof nav.status.pose.x === "number" ? nav.status.pose : null
-    readonly property var _roverPose: _livePose !== null ? _livePose : _navPose
+    // Neither is drawn until the rover confirms a map match: before that a pose can be metres wrong.
+    readonly property bool _localised: nav !== null && nav.localised
+    readonly property var _roverPose: !_localised ? null : _livePose !== null ? _livePose : _navPose
     readonly property bool _poseOnMap: _roverPose !== null && _mapReady && _originOk
     property string _mapError: ""
 
@@ -715,6 +717,8 @@ Item {
               : !_root._originOk ? qsTr("⚠ This map has a rotated origin: rover position not shown")
               : _root.cleanMap && flyClean.fallback.length ? flyClean.fallback
               : (_root._poseOnMap ? qsTr("Rover localised on %1").arg(_root._mv.name)
+                 : _root.nav !== null && _root.nav.fresh && _root.nav.status.map === _root._mv.name && _root.nav.status.localised === false
+                   ? qsTr("⚠ Rover position not found on this map yet: drive a little in Manual")
                  : qsTr("⚠ Rover position on this map not available (relocalisation not running) · reference picture only"))
                 + (_root.cleanMap && flyClean.ready ? qsTr(" · Clean = filtered, obstacles may be hidden") : "")
         text: _base + (_root.view === "map" && _root._mv && _root.missions && _root.missions.currentMission

@@ -382,12 +382,17 @@ Item {
     }
 
     // ---- Start / Stop / Cancel ------------------------------------------------
+    // True only while the rover reports an accepted map match in the last seconds. RTAB-Map publishes a
+    // pose BEFORE its first match too (metres wrong), so a pose alone never counts as a position.
+    readonly property bool localised: fresh && status.localised === true
     function startBlockers() {
         const r = []
         if (!wanted) { r.push(qsTr("No ground rover connected")); return r }
         if (!fresh) { r.push(managerError.length ? qsTr("Rover nav: %1").arg(managerError) : qsTr("No nav status from the rover")); return r }
         if (unresolvedStopSeq !== null) { r.push(qsTr("Last Start outcome unknown: press STOP first (it settles the old Start)")); return r }
         if (startGuard() === null) r.push(qsTr("Rover nav manager has no start guard (plan_id + stop_seq): update the companion"))
+        if (typeof status.localised !== "boolean") r.push(qsTr("Rover does not report if its position is known: update the companion"))
+        else if (!localised) r.push(qsTr("Rover position not found on this map yet: drive a little in Manual"))
         if (!planLoaded) r.push(qsTr("Nothing loaded: preview and Send a plan first"))
         const retarget = navState === "running" && plan !== null && plan.kind === "goto" && job !== null && job.kind === "goto" && newPlanOverJob
         if (planLoaded && navState !== "waiting_start" && !retarget) {

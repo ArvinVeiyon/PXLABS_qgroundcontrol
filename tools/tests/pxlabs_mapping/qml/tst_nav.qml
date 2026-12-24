@@ -18,7 +18,7 @@ TestCase {
     function cleanup() { if (nav) nav.destroy(); nav = null }
 
     function st(state, extra) {
-        const o = { ok: true, state: state, reason: null, map: "m1", pos_source: "map", pose: { x: 1, y: 2, yaw: 0 },
+        const o = { ok: true, state: state, reason: null, map: "m1", pos_source: "map", localised: true, pose: { x: 1, y: 2, yaw: 0 },
                     px4: { autonav: false, armed: false }, plan: null, plan_loaded: false, resumable: false, stop_seq: 3 }
         for (const k in (extra || {})) o[k] = extra[k]
         return JSON.stringify(o)
@@ -179,6 +179,29 @@ TestCase {
     function test_start_blocked_by_rover_refusal_hint() {
         connect("waiting_start", { plan_loaded: true, plan: { kind: "goto", start_refusal: "not_localised" } })
         verify(nav.startBlockers().join(" ").indexOf("not localised") >= 0)
+    }
+    function test_start_blocked_until_localised() {
+        const ready = { plan_loaded: true, plan: { kind: "goto", plan_id: "a" }, px4: { autonav: true, armed: true } }
+        connect("waiting_start", ready)
+        const guard = nav.startGuard()
+        compare(nav.startBlockers(), [])
+        // A pose is still reported, but no accepted match: blocked, and a slide sends nothing.
+        ready.localised = false
+        feed(st("waiting_start", ready))
+        verify(!nav.localised)
+        verify(nav.startBlockers().join(" ").indexOf("not found on this map") >= 0)
+        nav.start(guard)
+        compare(Pxlabs.count("nav-start"), 0)
+        // Old companion without the field: blocked as well.
+        ready.localised = undefined
+        feed(st("waiting_start", ready))
+        verify(nav.startBlockers().join(" ").indexOf("update the companion") >= 0)
+        nav.start(guard)
+        compare(Pxlabs.count("nav-start"), 0)
+        // Match back: Start is offered again.
+        ready.localised = true
+        feed(st("waiting_start", ready))
+        compare(nav.startBlockers(), [])
     }
     function test_start_unknown_outcome_warns() {
         connect("waiting_start", { plan_loaded: true, plan: { kind: "goto", plan_id: "a" } })
