@@ -270,7 +270,7 @@ The mapping recording itself never counts. The operator still gives the final ye
 - **`map start (0,0)`** — the blue circle is where the mapping drive started, **not the rover**.
 - **Rover** — a box at true size, arrow = front, drawn only when its position on this map is confirmed. Otherwise the top line says why (`rover not shown: …`).
 - **Heading up** (Live view) — the rover's front always points up.
-- **Live** — live lidar around the rover, on odometry (drifts; display only). The stream runs while this view is open and stops when the saved map is shown.
+- **One view** — with a saved map open, the live lidar is drawn on the map at the rover's confirmed position (red points must lie on the walls). While the position is not known the lidar is shown in a small window beside the map. Without a map, or while recording, the lidar fills the view (odometry, drifts; display only).
 
 ### 6.6 Procedure D — Named places
 
@@ -321,7 +321,7 @@ The mapping recording itself never counts. The operator still gives the final ye
 | **Indoor** | always the indoor map |
 | **Outdoor** | always the normal satellite map |
 
-6.8.2 Indoor map controls: **Live** / **Map: <name>** (saved map opened in §6.5.2), **Clean**, **Fit**. Drag to pan, mouse wheel to zoom. Places and the draft route are shown.
+6.8.2 Indoor map controls: map name (saved map opened in §6.5.2; live lidar drawn on it, no separate Live button), **Clean**, **Fit**. Drag to pan, mouse wheel to zoom. Places and the draft route are shown.
 
 6.8.3 The amber note line under the buttons always says what the picture is, for example: `Rover position on this map not available (relocalisation not running) · reference picture only`. Read it — **without relocalisation the rover is not drawn on the saved map.**
 

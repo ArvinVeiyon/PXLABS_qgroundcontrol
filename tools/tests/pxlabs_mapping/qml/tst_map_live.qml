@@ -190,22 +190,54 @@ TestCase {
         compare(live.footprint.front, 0.3595)        // new stream: default again
     }
 
-    // ---- map_pose (proposed contract 2026-12-24) -------------------------------
-    function test_map_pose_parsed_and_cleared() {
+    // ---- position line (draft contract 2026-12-25) -------------------------------
+    function pos(o) {
+        const p = { source: "map", state: "valid", map: "house", reference_id: "aa", epoch: 1, x: 1.5, y: -2, yaw: 0.3,
+                    fix_age_s: 0.5, xy_error_m: 0.05, drive_valid: true, reason: null }
+        for (const k in o) p[k] = o[k]
         live.wanted = true
-        Pxlabs.streams[Pxlabs.streams.length - 1].line(JSON.stringify({ t: 1, pose: null, scan: null, rec: false,
-            map_pose: { map: "house_map_v5", x: 1.5, y: -2, yaw: 0.3 } }))
-        compare(live.mapPose.map, "house_map_v5"); compare(live.mapPose.x, 1.5)
-        Pxlabs.streams[Pxlabs.streams.length - 1].line(JSON.stringify({ t: 2, pose: null, scan: null, rec: false }))
-        compare(live.mapPose, null)
+        Pxlabs.streams[Pxlabs.streams.length - 1].line(JSON.stringify({ t: 1, pose: null, scan: null, rec: false, position: p }))
     }
-    function test_map_pose_bad_ignored() {
-        live.wanted = true
-        Pxlabs.streams[Pxlabs.streams.length - 1].line(JSON.stringify({ t: 1, pose: null, scan: null, rec: false,
-            map_pose: { map: "", x: 1, y: 2, yaw: 0 } }))
-        compare(live.mapPose, null)
-        Pxlabs.streams[Pxlabs.streams.length - 1].line(JSON.stringify({ t: 1, pose: null, scan: null, rec: false,
-            map_pose: { map: "m", x: "1", y: 2, yaw: 0 } }))
-        compare(live.mapPose, null)
+    function test_position_shown_only_on_the_exact_map() {
+        pos({})
+        compare(live.onMap("house", "aa", null).state, "matched")
+        compare(live.onMap("house", "aa", null).pose.x, 1.5)
+        compare(live.onMap("other", "aa", null).pose, null)      // another map
+        compare(live.onMap("house", "bb", null).pose, null)      // same name, other version
+        compare(live.onMap("house", "", null).pose, null)        // version unknown
+        pos({ reference_id: null })
+        compare(live.onMap("house", "aa", null).pose, null)
+        compare(live.driveProblem, "")
+    }
+    function test_position_states() {
+        ["finding", "invalid", "something_new"].forEach(function(st) {
+            pos({ state: st })                                       // coordinates present, must not be drawn
+            compare(live.onMap("house", "aa", null).pose, null, st)
+            verify(live.onMap("house", "aa", null).problem.length > 0)
+            verify(live.driveProblem.length > 0, st)
+        })
+        pos({ state: "estimated" })                                  // drive_valid true is not believed
+        compare(live.onMap("house", "aa", null).state, "estimated")
+        verify(live.driveProblem.length > 0)
+        pos({ source: "gps" }); compare(live.onMap("house", "aa", null).pose, null)
+        pos({ x: "1" });        compare(live.onMap("house", "aa", null).pose, null)
+        pos({ source: "none", drive_valid: false }); compare(live.driveProblem, "")
+    }
+    function test_position_line_beats_nav_status_and_falls_back() {
+        const nav = { status: { pose: { x: 9, y: 9, yaw: 0 } }, reasonText: function(r) { return r },
+                      positionProblem: function(m) { return m === "house" ? "" : "no" } }
+        compare(live.onMap("house", "aa", nav).pose.x, 9)            // no line: nav status
+        pos({ state: "finding" })
+        compare(live.onMap("house", "aa", nav).pose, null)           // a fresh line decides alone
+        Pxlabs.streams[Pxlabs.streams.length - 1].line(JSON.stringify({ t: 2, pose: null, scan: null, rec: false }))
+        compare(live.position, null)
+        compare(live.onMap("other", "aa", nav).pose, null)
+    }
+    function test_position_goes_stale() {
+        pos({})
+        verify(live.positionFresh)
+        live.positionMs = Date.now() - 5000
+        verify(!live.positionFresh)
+        compare(live.onMap("house", "aa", null).pose, null)
     }
 }

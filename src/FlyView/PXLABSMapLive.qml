@@ -82,18 +82,58 @@ Item {
     property bool   rec:       false
     property double lastMs:    0             // time of the last line with a valid scan
     property double poseMs:    0             // time of the last valid pose
-    // Rover pose on a SAVED map (map frame), only when the companion is localised on that map.
-    // Proposed contract addition 2026-12-24: "map_pose":{"map":name,"x","y","yaw"}. Absent = not localised.
-    property var    mapPose:   null          // {map, x, y, yaw}
-    property double mapPoseMs: 0
-    readonly property bool mapPoseFresh: active && mapPose !== null && mapPoseMs > 0 && (_now - mapPoseMs) < 2000
+    // Rover position from the companion (DRAFT contract 2026-12-25, one line for map match and GPS):
+    // "position":{source:map|gps|none, state:finding|valid|estimated|invalid, map, reference_id, epoch,
+    //             x, y, yaw, fix_age_s, xy_error_m, drive_valid, reason}. Works without AutoNav.
+    property var    position:   null
+    property double positionMs: 0
+    readonly property bool positionFresh: active && position !== null && positionMs > 0 && (_now - positionMs) < 2000
+
+    // Where the rover is on the map (name, sha256) being shown: {state, pose, live, problem}.
+    // state: matched | estimated | none. The pose is null unless it belongs to exactly that map.
+    // A fresh position line decides alone; the AutoNav status is used only when the rover sends no line.
+    function onMap(mapName, mapSha, nav) {
+        const no = function(why) { return { state: "none", pose: null, live: false, problem: why } }
+        if (!positionFresh) {
+            const why = nav ? nav.positionProblem(mapName) : qsTr("no position")
+            return why === "" ? { state: "matched", pose: nav.status.pose, live: false, problem: "" } : no(why)
+        }
+        const p = position
+        const reason = p.reason.length ? (nav ? nav.reasonText(p.reason) : p.reason) : ""
+        if (p.source === "gps") return no(qsTr("rover uses GPS now, not a saved map"))
+        if (p.source !== "map") return no(reason || qsTr("position finding is off on the rover"))
+        if (p.map.length && p.map !== mapName) return no(qsTr("rover uses the map %1").arg(p.map))
+        if (!p.ref.length || !mapSha) return no(qsTr("cannot confirm the map version: open the map again"))
+        if (p.ref !== mapSha) return no(qsTr("rover uses another version of this map: open the map again"))
+        if (p.state === "invalid") return no(reason || qsTr("position lost"))
+        if (p.state !== "valid" && p.state !== "estimated") return no(reason || qsTr("finding position: wait, or drive a little in Manual"))
+        if (!p.pose) return no(qsTr("no position in the live data"))
+        return { state: p.state === "valid" ? "matched" : "estimated", pose: p.pose, live: true, problem: "" }
+    }
+    // Why the position line does not allow AutoNav; "" = no objection (or no line: the nav status decides).
+    readonly property string driveProblem: !positionFresh || position.source === "none" || position.driveValid ? ""
+          : position.state === "estimated" ? qsTr("Position is only estimated: drive a little in Manual")
+          : qsTr("Rover position not confirmed yet")
+
+    function _parsePosition(o) {
+        const num = function(v) { return typeof v === "number" && isFinite(v) }
+        if (!o || typeof o !== "object" || typeof o.source !== "string" || typeof o.state !== "string") return null
+        const drawn = o.state === "valid" || o.state === "estimated"
+        return { source: o.source, state: o.state, map: typeof o.map === "string" ? o.map : "",
+                 ref: typeof o.reference_id === "string" ? o.reference_id : "",
+                 epoch: num(o.epoch) ? o.epoch : 0,
+                 pose: drawn && num(o.x) && num(o.y) && num(o.yaw) ? { x: o.x, y: o.y, yaw: o.yaw } : null,
+                 fixAge: num(o.fix_age_s) ? o.fix_age_s : -1, xyError: num(o.xy_error_m) ? o.xy_error_m : -1,
+                 driveValid: o.drive_valid === true && o.state === "valid",
+                 reason: typeof o.reason === "string" ? o.reason : "" }
+    }
     property string error:     ""
     property int    lines:     0
     readonly property bool fresh:     active && lastMs > 0 && (_now - lastMs) < 2000   // scan
     readonly property bool poseFresh: active && poseMs > 0 && (_now - poseMs) < 2000
     onFreshChanged: updated()          // repaint when data goes stale (Codex R2-4)
     onPoseFreshChanged: updated()
-    onMapPoseFreshChanged: updated()
+    onPositionFreshChanged: updated()
 
     signal updated()
 
@@ -153,14 +193,10 @@ Item {
         } else {
             pose = null
         }
-        const mp = o.map_pose
-        if (mp && typeof mp.map === "string" && mp.map.length && typeof mp.x === "number" &&
-                typeof mp.y === "number" && typeof mp.yaw === "number") {
-            mapPose = { map: mp.map, x: mp.x, y: mp.y, yaw: mp.yaw }
-            mapPoseMs = Date.now()
-        } else {
-            mapPose = null
-        }
+        const now = Date.now()
+        position = _parsePosition(o.position)
+        positionMs = position !== null ? now : 0
+        _now = now                      // fresh at once, not at the next timer tick
         const s = o.scan
         const mm = (s && typeof s.n === "number" && s.n > 0 && typeof s.angle_inc === "number" &&
                     typeof s.r_mm_b64 === "string") ? _decode(s.r_mm_b64, s.n) : null
@@ -202,7 +238,7 @@ Item {
             _live._stream = null
             _live.scan = []
             _live.pose = null
-            _live.mapPose = null
+            _live.position = null
             _live.updated()
             if (err && err.length) _live.error = err
             if (_live.wanted) restartTimer.restart()
@@ -219,8 +255,8 @@ Item {
         scan = []
         lastMs = 0
         poseMs = 0
-        mapPose = null
-        mapPoseMs = 0
+        position = null
+        positionMs = 0
         updated()
     }
 

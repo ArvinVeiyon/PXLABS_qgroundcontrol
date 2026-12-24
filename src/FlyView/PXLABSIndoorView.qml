@@ -54,7 +54,9 @@ Rectangle {
     property bool cleanMap: QGroundControl.loadGlobalSetting("pxlabs_map_clean", "1") !== "0"
     property bool headingUp: QGroundControl.loadGlobalSetting("pxlabs_indoor_heading_up", "1") !== "0"
 
-    property string _canvasMode: "live" // live | map
+    // One view: the saved map with the live lidar on it; the lidar alone without a map or while recording.
+    readonly property bool   _recordingNow: recorder !== null && recorder.showChip
+    readonly property string _canvasMode: recorder !== null && recorder.mapView && !_recordingNow ? "map" : "live"
     property real   _livePxPerM: 40
     property real   _mapScale:   6      // screen px per map cell
 
@@ -68,6 +70,8 @@ Rectangle {
         return parts.length ? parts[parts.length - 1] : ""
     }
     // "20261223_102407_map_20261223_1023" -> "map_20261223_1023"
+    // Relocalisation test recordings (label reloc_…) prove a map; they are not mapping drives.
+    function _isTestBag(bag) { return /^([0-9]{8}_[0-9]{6}_)?reloc_/i.test(bag || "") }
     function _mapNameFor(bag) {
         let n = (bag || "").replace(/^[0-9]{8}_[0-9]{6}_/, "").replace(/[^A-Za-z0-9_-]/g, "")
         n = n.replace(/^[^A-Za-z0-9]+/, "")
@@ -212,7 +216,7 @@ Rectangle {
                             _root._section = modelData.key
                             if (modelData.key === "maps") { recorder.listMaps(); recorder.refreshBuild(true) }
                             if (modelData.key === "places" || modelData.key === "mission") {
-                                _root._canvasMode = "map"; if (_root.places && !_root.places.loaded) _root.places.reload()
+                                if (_root.places && !_root.places.loaded) _root.places.reload()
                             }
                             if (modelData.key !== "places") _root._placeMode = ""
                         }
@@ -430,7 +434,7 @@ Rectangle {
                                 QGCTextField {
                                     id: bagField
                                     Layout.fillWidth: true
-                                    text: _root._lastBag()
+                                    text: _root._isTestBag(_root._lastBag()) ? "" : _root._lastBag()   // never offer a test recording
                                     maximumLength: 80
                                     validator: RegularExpressionValidator { regularExpression: /[A-Za-z0-9_-]{1,80}/ }
                                 }
@@ -448,7 +452,7 @@ Rectangle {
                                 visible: !recorder.building && !recorder.buildMaybe
                                 text: qsTr("Build map")
                                 enabled: recorder.canMapOps && !recorder.buildBusy && !recorder.mapLoading &&
-                                         bagField.acceptableInput && mapNameField.acceptableInput
+                                         bagField.acceptableInput && mapNameField.acceptableInput && !_root._isTestBag(bagField.text)
                                 onClicked: QGroundControl.showMessageDialog(_root, qsTr("Build map"),
                                     qsTr("Build map \"%1\" from recording\n%2?\n\nThe build runs on the rover (about 3.3 × the drive time). Recording is not possible while it runs.")
                                         .arg(mapNameField.text).arg(bagField.text),
@@ -521,7 +525,7 @@ Rectangle {
                                     // Only on a fresh confirmed idle, no build (Codex R2-1); Start is blocked while it runs.
                                     enabled: !recorder.mapLoading && !recorder.building && !recorder.buildMaybe &&
                                              modelData.nodes !== 0 && recorder.canMapOps
-                                    onClicked: { recorder.viewMap(modelData.name); _root._canvasMode = "map" }
+                                    onClicked: { recorder.viewMap(modelData.name) }
                                 }
                             }
                         }
@@ -604,7 +608,7 @@ Rectangle {
                         Layout.fillWidth: true
                         text: _root._placeMode === "add" ? qsTr("Click on the map… (Cancel)") : qsTr("＋ Add place (click on the map)")
                         enabled: _root.places && _root.places.canEdit && _root._originOk && recorder.mapView !== null
-                        onClicked: { _root._placeMode = _root._placeMode === "add" ? "" : "add"; _root._canvasMode = "map" }
+                        onClicked: { _root._placeMode = _root._placeMode === "add" ? "" : "add" }
                     }
                     Repeater {
                         model: _root.places ? _root.places.places : []
@@ -651,12 +655,12 @@ Rectangle {
                                     QGCButton {
                                         text: _root._placeMode === "move" && _root._selPlace === modelData.id ? qsTr("Click map…") : qsTr("Move")
                                         enabled: _root.places.canEdit && _root._originOk
-                                        onClicked: { _root._selPlace = modelData.id; _root._placeMode = "move"; _root._canvasMode = "map" }
+                                        onClicked: { _root._selPlace = modelData.id; _root._placeMode = "move" }
                                     }
                                     QGCButton {
                                         text: _root._placeMode === "face" && _root._selPlace === modelData.id ? qsTr("Click direction…") : qsTr("Facing")
                                         enabled: _root.places.canEdit && _root._originOk
-                                        onClicked: { _root._selPlace = modelData.id; _root._placeMode = "face"; _root._canvasMode = "map" }
+                                        onClicked: { _root._selPlace = modelData.id; _root._placeMode = "face" }
                                     }
                                 }
                             }
@@ -896,9 +900,10 @@ Rectangle {
                     Canvas {
                         id: roverMark
                         readonly property var  mv:   recorder.mapView
-                        readonly property bool shown: mv !== null && _root._originOk && _root.live !== null && _root.nav !== null &&
-                                                      _root.nav.positionProblem(mv.name) === ""
-                        readonly property var  pose: shown ? _root.nav.status.pose : null
+                        readonly property var  onMap: mv !== null && _root.live !== null ? _root.live.onMap(mv.name, mv.sha256 || "", _root.nav)
+                                                                                         : ({ state: "none", pose: null, live: false, problem: "" })
+                        readonly property bool shown: _root._originOk && onMap.pose !== null
+                        readonly property var  pose: shown ? onMap.pose : null
                         readonly property real perM: mv ? _root._mapScale / mv.resolution : 0     // screen px per metre
                         visible: shown
                         width:  Math.max(40, Math.min(1200, perM * 2)); height: width
@@ -912,7 +917,7 @@ Rectangle {
                             if (!pose) return
                             ctx.translate(width / 2, height / 2)
                             ctx.rotate(-pose.yaw + Math.PI / 2)
-                            _root.live.drawRover(ctx, perM, true)
+                            _root.live.drawRover(ctx, perM, onMap.state === "matched")   // grey = estimated
                         }
                     }
                     // Click on the map to add / move / set facing (only while a place mode is on)
@@ -940,6 +945,57 @@ Rectangle {
                             selected: _root._selPlace === modelData.id
                             onClicked: { _root._selPlace = modelData.id; _root._section = "places" }
                         }
+                    }
+                }
+            }
+            // Position on the map not known: the live lidar cannot be placed on it, so it is shown beside it.
+            Rectangle {
+                visible: recorder.mapView && !roverMark.onMap.live && _root.live !== null && _root.live.fresh
+                anchors { right: parent.right; bottom: parent.bottom; margins: ScreenTools.defaultFontPixelWidth }
+                width: ScreenTools.defaultFontPixelWidth * 34; height: width
+                z: 6
+                color: "#0B0F16"; border.color: "#2A3A52"; border.width: 1; radius: 4
+                clip: true
+                PXLABSLiveCanvas {
+                    anchors.fill: parent; anchors.margins: 1
+                    live: _root.live
+                    pxPerM: width / 10          // about 5 m around the rover
+                    headingUp: true
+                }
+                QGCLabel {
+                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 4 }
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    font.pointSize: ScreenTools.smallFontPointSize
+                    color: "#FFB020"
+                    text: qsTr("Lidar now · place on the map not known yet")
+                }
+            }
+            // Live lidar drawn ON the map at the rover's position: the points must lie on the walls.
+            Canvas {
+                id: mapScan
+                anchors.fill: mapFlick
+                visible: roverMark.shown && roverMark.onMap.live
+                readonly property real ox: mapImg.x - mapFlick.contentX
+                readonly property real oy: mapImg.y - mapFlick.contentY
+                onOxChanged: requestPaint()
+                onOyChanged: requestPaint()
+                onVisibleChanged: requestPaint()
+                Connections {
+                    target: _root.live
+                    function onUpdated() { if (mapScan.visible) mapScan.requestPaint() }
+                }
+                onPaint: {
+                    const ctx = getContext("2d")
+                    ctx.reset()
+                    const p = roverMark.pose, mv = recorder.mapView, k = roverMark.perM
+                    if (!p || !mv || !roverMark.onMap.live || !_root.live.fresh) return
+                    const rx = ox + (p.x - mv.origin[0]) * k, ry = oy + mapImg.height - (p.y - mv.origin[1]) * k
+                    const d = Math.max(2, k * 0.04), sc = _root.live.scan
+                    ctx.fillStyle = roverMark.onMap.state === "matched" ? "#FF6A4A" : "#8090A0"
+                    for (let i = 0; i < sc.length; ++i) {
+                        const q = _root.live.project(sc[i], p.yaw, false)
+                        ctx.fillRect(rx + q.e * k - d / 2, ry - q.n * k - d / 2, d, d)
                     }
                 }
             }
@@ -971,17 +1027,9 @@ Rectangle {
                 id: topRow
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: _pad * 0.5 }
                 spacing: _pad * 0.5
-                QGCButton {
-                    text: qsTr("Live")
-                    checkable: true
-                    checked: _root._canvasMode === "live"
-                    onClicked: _root._canvasMode = "live"
-                }
-                QGCButton {
-                    text: recorder.mapView ? qsTr("Map: %1").arg(recorder.mapView.name) : qsTr("Saved map")
-                    checkable: true
-                    checked: _root._canvasMode === "map"
-                    onClicked: _root._canvasMode = "map"
+                QGCLabel {
+                    text: _root._canvasMode === "map" ? recorder.mapView.name
+                          : _root._recordingNow ? qsTr("Live lidar (recording)") : qsTr("Live lidar (no map open)")
                 }
                 QGCCheckBox {
                     visible: _root._canvasMode === "map"
@@ -1018,7 +1066,9 @@ Rectangle {
                              + (!_root.cleanMap ? "" : indoorClean.fallback.length ? " · " + indoorClean.fallback
                                 : qsTr(" · Clean = filtered, obstacles may be hidden"))
                              + (roverMark.shown ? "" : qsTr(" · rover not shown: %1")
-                                .arg((_root.nav !== null ? _root.nav.positionProblem(recorder.mapView.name) : "") || qsTr("no position"))) : "")
+                                .arg(roverMark.onMap.problem || qsTr("no position")))
+                             + (roverMark.shown && roverMark.onMap.state === "estimated" ? qsTr(" · ⚠ position estimated from the wheels") : "")
+                             + (roverMark.shown && roverMark.onMap.state === "matched" ? qsTr(" · ✓ position matches this map") : "") : "")
                 }
                 QGCButton { text: "−"; onClicked: _root._zoom(1 / 1.4) }
                 QGCButton { text: "+"; onClicked: _root._zoom(1.4) }

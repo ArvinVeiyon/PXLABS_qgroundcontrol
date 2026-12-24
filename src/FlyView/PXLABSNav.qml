@@ -398,6 +398,8 @@ Item {
             typeof status.pose.yaw !== "number") return qsTr("no position in the status")
         return ""
     }
+    // Objection from the live position line (PXLABSMapLive.driveProblem); "" = none.
+    property string livePositionProblem: ""
     function startBlockers() {
         const r = []
         if (!wanted) { r.push(qsTr("No ground rover connected")); return r }
@@ -407,6 +409,7 @@ Item {
         if (typeof status.localised !== "boolean") r.push(qsTr("Rover does not report if its position is known: update the companion"))
         else if (!localised) r.push(qsTr("Rover position not found on this map yet: drive a little in Manual")
                                + (status.loc_reason ? " (" + reasonText(status.loc_reason) + ")" : ""))
+        if (localised && livePositionProblem.length) r.push(livePositionProblem)
         if (status.setup_problem) r.push(qsTr("Rover setup fault: %1").arg(reasonText(status.setup_problem)))
         if (!planLoaded) r.push(qsTr("Nothing loaded: preview and Send a plan first"))
         const retarget = navState === "running" && plan !== null && plan.kind === "goto" && job !== null && job.kind === "goto" && newPlanOverJob
@@ -536,12 +539,29 @@ Item {
             position_jump: qsTr("position jumped"), rtabmap_restarted: qsTr("map matching restarted"),
             two_localisers: qsTr("two position sources running"), tf_mismatch: qsTr("position data does not agree"),
             pose_stale: qsTr("position data too old"),
+            display_only: qsTr("position display only, driving is locked on the rover"),
+            // position line (rover_nav_manager/position.py)
+            starting: qsTr("finding position: wait, or drive a little in Manual"),
+            nothing_selected: qsTr("no map or site chosen on the rover"),
+            wrong_map_image: qsTr("map picture on the rover belongs to another map"),
+            map_image_changed: qsTr("map on the rover was changed or is still loading"),
+            not_synchronised: qsTr("position and lidar not from the same moment"),
+            wrong_reference: qsTr("position belongs to another map or site"),
+            no_report: qsTr("no position report on the rover"), report_stale: qsTr("position report too old"),
+            report_out_of_order: qsTr("position reports out of order"), no_pose: qsTr("no position yet"),
+            no_odometry: qsTr("no wheel odometry"), fix_too_old: qsTr("last confirmed position too old"),
+            xy_error_too_high: qsTr("position not accurate enough"), yaw_error_too_high: qsTr("heading not accurate enough"),
             // setup faults on the rover: the operator cannot fix these from G-Control
             rtabmap_not_verified: qsTr("map matching setup not verified"),
             map_server_not_verified: qsTr("navigation map not verified"),
             autonav_not_verified: qsTr("AutoNav setup not verified"),
             motion_permit_not_enforced: qsTr("motion permit not active"),
             position_wait_not_enabled: qsTr("position wait not active"),
+            // "Do not enter" areas (no-go zones), enforced on the rover
+            nogo_missing: qsTr("no blocked areas set for this map"), nogo_invalid: qsTr("blocked areas are damaged"),
+            nogo_wrong_map: qsTr("blocked areas belong to another map"), nogo_not_active: qsTr("blocked areas not active"),
+            in_nogo_zone: qsTr("rover is in a blocked area: drive out in Manual"),
+            goal_in_nogo_zone: qsTr("goal is in or too close to a blocked area"),
             goal_not_settled: qsTr("the old goal did not end"), nav2_gone: qsTr("navigation stopped responding"),
             GOAL_OUTSIDE_MAP: qsTr("goal outside the map"), GOAL_OCCUPIED: qsTr("goal is on an obstacle"),
             START_OCCUPIED: qsTr("start is on an obstacle"), NO_VALID_PATH: qsTr("no free path"),

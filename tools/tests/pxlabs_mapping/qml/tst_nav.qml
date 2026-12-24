@@ -222,6 +222,23 @@ TestCase {
         feed('{"ok":false,"error":"nav manager not running (no spool)"}')
         verify(nav.positionProblem("m1").indexOf("navigation not running") >= 0)
     }
+    function test_blocked_area_refusals_have_text() {
+        const codes = ["nogo_missing", "nogo_invalid", "nogo_wrong_map", "nogo_not_active", "in_nogo_zone", "goal_in_nogo_zone"]
+        codes.forEach(function(c) { verify(nav.reasonText(c) !== c, c) })
+        connect("waiting_start", { plan_loaded: true, plan: { kind: "goto", plan_id: "a" }, setup_problem: "nogo_not_active" })
+        verify(nav.startBlockers().join(" ").indexOf("blocked areas not active") >= 0)
+    }
+    function test_position_reasons_have_text() {
+        ["starting", "wrong_map_image", "map_image_changed", "not_synchronised", "nothing_selected", "wrong_reference", "no_report", "report_stale", "report_out_of_order", "no_pose",
+         "no_odometry", "fix_too_old", "xy_error_too_high", "yaw_error_too_high"].forEach(function(c) { verify(nav.reasonText(c) !== c, c) })
+    }
+    function test_live_position_objection_blocks_start() {
+        connect("waiting_start", { plan_loaded: true, plan: { kind: "goto", plan_id: "a" }, localised: true })
+        nav.livePositionProblem = "only estimated"
+        verify(nav.startBlockers().join(" ").indexOf("only estimated") >= 0)
+        nav.livePositionProblem = ""
+        verify(nav.startBlockers().join(" ").indexOf("only estimated") < 0)
+    }
     function test_start_unknown_outcome_warns() {
         connect("waiting_start", { plan_loaded: true, plan: { kind: "goto", plan_id: "a" } })
         nav.start(nav.startGuard())

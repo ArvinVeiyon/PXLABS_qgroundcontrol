@@ -79,8 +79,10 @@ Item {
     }
 
     // ---- view inside indoor mode -------------------------------------------
-    property string view: QGroundControl.loadGlobalSetting("pxlabs_fly_indoor_view", "live")   // live|map
-    function setView(v) { view = v; QGroundControl.saveGlobalSetting("pxlabs_fly_indoor_view", v) }
+    // One view (Vinoth 2026-12-25): the saved map with the live lidar on it. The lidar alone fills the
+    // view only without a saved map or while a new one is being recorded.
+    readonly property bool   _recording: recorder !== null && recorder.showChip
+    readonly property string view: _mv !== null && !_recording ? "map" : "live"
     property bool cleanMap: QGroundControl.loadGlobalSetting("pxlabs_map_clean", "1") !== "0"
     function setClean(v) { cleanMap = v; QGroundControl.saveGlobalSetting("pxlabs_map_clean", v ? "1" : "0") }
     readonly property bool headingUp: QGroundControl.loadGlobalSetting("pxlabs_indoor_heading_up", "1") !== "0"
@@ -115,13 +117,11 @@ Item {
     readonly property bool _mapReady: _mv !== null && mapImg.status === Image.Ready
     // Rotated map origins are not supported: never place the rover on one (Codex R10-5).
     readonly property bool _originOk: _mv !== null && (_mv.origin.length < 3 || Math.abs(_mv.origin[2]) < 1e-6)
-    // Rover pose on THIS map: the live stream's map_pose, else the AutoNav status pose (map frame).
-    readonly property var _livePose: live !== null && live.mapPoseFresh && _mv !== null && live.mapPose.map === _mv.name ? live.mapPose : null
-    readonly property var _navPose: nav !== null && nav.fresh && _mv !== null && nav.status.pos_source === "map" &&
-                                    nav.status.map === _mv.name && nav.status.pose && typeof nav.status.pose.x === "number" ? nav.status.pose : null
-    // Neither is drawn until the rover confirms a map match: before that a pose can be metres wrong.
-    readonly property bool _localised: nav !== null && nav.localised
-    readonly property var _roverPose: !_localised ? null : _livePose !== null ? _livePose : _navPose
+    // Rover on THIS map (exact version), from the live position line, else the AutoNav status.
+    readonly property var _onMap: live !== null && _mv !== null ? live.onMap(_mv.name, _mv.sha256 || "", nav)
+                                                                : ({ state: "none", pose: null, live: false, problem: qsTr("no position") })
+    // Nothing is drawn until the rover confirms a map match: before that a pose can be metres wrong.
+    readonly property var _roverPose: _onMap.pose
     readonly property bool _poseOnMap: _roverPose !== null && _mapReady && _originOk
     property string _mapError: ""
 
@@ -157,7 +157,7 @@ Item {
     on_MvChanged: { _mapError = ""; goal = null; if (nav) nav.clearPreview() }     // a goal belongs to one map
     Connections {
         target: _root.nav
-        function onStatusUpdated() { if (_root._navPose !== null && _root._livePose === null) overlay.requestPaint() }
+        function onStatusUpdated() { if (_root._roverPose !== null && !_root._onMap.live) overlay.requestPaint() }
     }
 
     // ---- indoor cover ------------------------------------------------------
@@ -195,7 +195,7 @@ Item {
         PXLABSLiveCanvas {
             id: liveCanvas
             anchors.fill: parent
-            visible: _root.view === "live" || _root.pipMode
+            visible: _root.view === "live"
             live: _root.live
             headingUp: _root.headingUp
             pxPerM: _root.pipMode ? Math.min(width, height) / 12 : 40
@@ -205,7 +205,7 @@ Item {
         Item {
             id: savedMap
             anchors.fill: parent
-            visible: _root.view === "map" && !_root.pipMode
+            visible: _root.view === "map"
 
             property real zoom: 2              // screen px per map pixel
             property real offX: 0              // screen position of map pixel (0,0)
@@ -222,6 +222,29 @@ Item {
                 offY = (height - mv.height * zoom) / 2
                 _fittedFor = mv.name + "|" + mv.sha256
                 _userMoved = false
+            }
+            // Small panel: the whole map, rover and lidar on it. The operator's big view comes back afterwards.
+            property var _bigView: null
+            function pipChanged() {
+                if (_root.pipMode) {
+                    _bigView = { zoom: zoom, offX: offX, offY: offY, follow: follow, moved: _userMoved }
+                    follow = false
+                    fit()
+                } else if (_bigView !== null) {
+                    const b = _bigView
+                    _bigView = null
+                    follow = b.follow
+                    if (b.moved) { zoom = b.zoom; offX = b.offX; offY = b.offY; _userMoved = true } else fit()
+                }
+            }
+            Connections { target: _root; function onPipModeChanged() { savedMap.pipChanged() } }
+            QGCLabel {
+                visible: _root.pipMode && _root._mv !== null && !_root._poseOnMap
+                anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 4 }
+                z: 6
+                font.pointSize: ScreenTools.smallFontPointSize
+                color: "#FFB020"
+                text: qsTr("Rover position not known yet")
             }
             function panBy(dx, dy) { follow = false; _userMoved = true; offX += dx; offY += dy }
             function zoomAt(x, y, f) {
@@ -371,8 +394,8 @@ Item {
                     const rx = savedMap.offX + savedMap.px(p.x) * z
                     const ry = savedMap.offY + savedMap.py(p.y) * z
                     const k = z / mv.resolution              // screen px per metre
-                    if (_root._livePose !== null && _root.live.fresh) {
-                        ctx.fillStyle = "#FF6A4A"
+                    if (_root._onMap.live && _root.live.fresh) {
+                        ctx.fillStyle = _root._onMap.state === "matched" ? "#FF6A4A" : "#8090A0"
                         const d = Math.max(2, k * 0.04)
                         const sc = _root.live.scan
                         for (let i = 0; i < sc.length; ++i) {
@@ -383,11 +406,34 @@ Item {
                     ctx.save()
                     ctx.translate(rx, ry)
                     ctx.rotate(-p.yaw + Math.PI / 2)
-                    _root.live.drawRover(ctx, k, true)          // true size on the saved map
+                    _root.live.drawRover(ctx, k, _root._onMap.state === "matched")   // true size; grey = estimated
                     ctx.restore()
                 }
             }
 
+            // Position on the map not known: the live lidar cannot be placed on it, so it is shown beside it.
+            Rectangle {
+                visible: !_root._onMap.live && !_root.pipMode && _root.live !== null && _root.live.fresh
+                anchors { right: parent.right; bottom: parent.bottom; margins: ScreenTools.defaultFontPixelWidth * 14 }
+                width: ScreenTools.defaultFontPixelWidth * 34; height: width
+                z: 6
+                color: "#0B0F16"; border.color: "#2A3A52"; border.width: 1; radius: 4
+                clip: true
+                PXLABSLiveCanvas {
+                    anchors.fill: parent; anchors.margins: 1
+                    live: _root.live
+                    pxPerM: width / 10          // about 5 m around the rover
+                    headingUp: true
+                }
+                QGCLabel {
+                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 4 }
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    font.pointSize: ScreenTools.smallFontPointSize
+                    color: "#FFB020"
+                    text: qsTr("Lidar now · place on the map not known yet")
+                }
+            }
             QGCLabel {
                 anchors.centerIn: parent
                 visible: !_root._mv
@@ -428,19 +474,9 @@ Item {
                 text: _root._modeText()
                 onClicked: _root.cycleMode()
             }
-            QGCButton {
+            QGCLabel {
                 visible: _root.indoorActive
-                text: qsTr("Live")
-                checkable: true
-                checked: _root.view === "live"
-                onClicked: _root.setView("live")
-            }
-            QGCButton {
-                visible: _root.indoorActive
-                text: _root._mv ? qsTr("Map: %1").arg(_root._mv.name) : qsTr("Saved map")
-                checkable: true
-                checked: _root.view === "map"
-                onClicked: { _root.setView("map"); if (savedMap._fittedFor === "") savedMap.fit() }
+                text: _root.view === "map" ? _root._mv.name : _root._recording ? qsTr("Live lidar (recording)") : qsTr("Live lidar (no map open)")
             }
             QGCButton {
                 visible: _root.indoorActive && _root.view === "map" && _root._poseOnMap && !savedMap.follow
@@ -498,6 +534,15 @@ Item {
                     text: qsTr("Mission"); checkable: true; checked: _root.navTab === "mission"
                     onClicked: _root.navTab = "mission"
                 }
+            }
+
+            // Where the mission drives: the operator's choice (Vinoth 2026-12-25), never automatic and
+            // independent of the map DISPLAY button. Outdoor stays off until the companion supports it.
+            RowLayout {
+                Layout.fillWidth: true
+                QGCLabel { text: qsTr("Drive:"); font.pointSize: ScreenTools.smallFontPointSize; color: "#C0C8D8" }
+                QGCButton { text: qsTr("Indoor (saved map)"); checkable: true; checked: true; onClicked: checked = true }
+                QGCButton { text: qsTr("Outdoor: not yet"); enabled: false }
             }
 
             // rover status (nav-status keep-alive stream)
@@ -709,16 +754,18 @@ Item {
         anchors.top: bar.bottom
         anchors.topMargin: ScreenTools.defaultFontPixelHeight * 0.3
         font.pointSize: ScreenTools.smallFontPointSize
-        color: _root.view === "map" && !_root._poseOnMap ? "#FFB020" : "#8090A8"
+        color: _root.view === "map" && _root._onMap.state !== "matched" ? "#FFB020" : "#8090A8"
         // Base message first, then the draft-route warning in EVERY map case (Codex R13B).
         readonly property string _base: _root.view === "live"
               ? qsTr("Live lidar around the rover · odometry (drifts) · display only")
               : !_root._mv ? ""
               : !_root._originOk ? qsTr("⚠ This map has a rotated origin: rover position not shown")
               : _root.cleanMap && flyClean.fallback.length ? flyClean.fallback
-              : (_root._poseOnMap ? qsTr("Rover localised on %1").arg(_root._mv.name)
+              : (_root._poseOnMap ? (_root._onMap.state === "matched" ? qsTr("✓ Rover position matches %1").arg(_root._mv.name)
+                                        : qsTr("⚠ Position estimated from the wheels, last map match %1 s ago")
+                                              .arg(_root.live.position ? _root.live.position.fixAge.toFixed(0) : "?"))
                  : qsTr("⚠ Rover not shown: %1 · reference picture only")
-                       .arg((_root.nav !== null ? _root.nav.positionProblem(_root._mv.name) : "") || qsTr("no position")))
+                       .arg(_root._onMap.problem || qsTr("no position")))
                 + (_root.cleanMap && flyClean.ready ? qsTr(" · Clean = filtered, obstacles may be hidden") : "")
         text: _base + (_root.view === "map" && _root._mv && _root.missions && _root.missions.currentMission
                        ? qsTr(" · Route %1 (straight lines = order only)").arg(_root.missions.currentMission.name) : "")

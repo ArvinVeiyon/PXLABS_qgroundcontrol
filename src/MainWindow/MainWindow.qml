@@ -437,6 +437,7 @@ ApplicationWindow {
         id: _autoNav
         readonly property var _v: QGroundControl.multiVehicleManager.activeVehicle
         wanted: _v !== null && _v.groundRover === true
+        livePositionProblem: _mappingLive.driveProblem
         armed:  _v !== null && _v.armed === true
         flightMode: _v !== null && _v.flightMode ? _v.flightMode : ""
     }
@@ -457,11 +458,11 @@ ApplicationWindow {
     }
 
     // PXLABS: live lidar stream (display only). Runs while the Indoor live view
-    // is shown, or while recording with the Fly View mini window open.
+    // or a saved map (rover position + lidar on it) is shown, or while recording with the Fly View mini window open.
     property alias mappingLive: _mappingLive
     PXLABSMapLive {
         id: _mappingLive
-        wanted: (indoorView.visible && indoorView._canvasMode === "live") ||
+        wanted: (indoorView.visible && (indoorView._canvasMode === "live" || _mappingRecorder.mapView !== null)) ||
                 (flyView.visible && _mappingRecorder.flyIndoorLive) ||
                 (flyView.visible && _mappingRecorder.hudOpen && _mappingRecorder.hudLidar &&
                  (_mappingRecorder.recState === "recording" ||
