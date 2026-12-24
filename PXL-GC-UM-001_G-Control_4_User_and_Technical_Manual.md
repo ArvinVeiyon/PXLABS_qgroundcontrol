@@ -20,7 +20,7 @@
 | C | 2026-12-24 | HOLD button removed (operator: awkward); stop = RC mode switch or kill switch. Throttle-drop test renamed **AutoNav stop test** and defined (§2.5). Plan is kept after a stop, PX4 Mission style (operator decision); §9 withdrawn. |
 | D | 2026-12-24 | (commits `8c06d699a`, `019586570`) AutoNav controls built in G-Control (§6.9): path preview, Send, slide Start, STOP (plan kept), Cancel, keep-alive status stream. Rover side still not deployed. §6.7, §10, §12, §13 updated. |
 | E | 2026-12-24 | UI freeze with a saved map and live lidar: cause, fix (commit `61b3e7b24`) and rule (§10.6). New Procedure B2, relocalisation test (§6.4a), mandatory for every map. Mast-down rule (§2.7). Rover drawn at true size (`e985ff48e`). Troubleshooting, tests, acceptance and open items updated. |
-| F | 2026-12-24 | Relocalisation pass rule fixed by the operator (§6.4a.8). Start blocked and rover marker hidden until the rover reports `localised` (`3165730c8`, §6.9.6). Antenna tracker chip `TRK` (`e4b943d75`, §5.2a). Result of `Indoor_House` recorded (§13.20). |
+| F | 2026-12-24 | Relocalisation pass rule fixed by the operator (§6.4a.8). Start blocked and rover marker hidden until the rover reports `localised` (`3165730c8`, §6.9.6). Rover box, map start label and position reasons on the saved map (`8765237bd`, §6.5.3). Separate `Live lidar on` tick removed: **Live** alone starts the live view (§6.5.3). Antenna tracker chip `TRK` (`e4b943d75`, §5.2a). Result of `Indoor_House` recorded (§13.20). |
 
 ---
 
@@ -126,7 +126,7 @@
 5.2 **MAP REC chip** — appears while a mapping recording runs. Clicking it reopens the recording window (§6.3).
 
 5.2a **TRK chip** — antenna tracker status, for example `TRK READY 142° 85 m` (true bearing of the antenna, distance to the rover). `TRK OFF` = the tracker bridge is not running; G-Control does not start it. The chip only reads the status: G-Control cannot move the antenna.
-- **Click** opens Tracker Station, where all control stays. It keeps running when G-Control closes.
+- **Click** opens Tracker Station, or brings its window to the front if it is open. All control stays there. It keeps running when G-Control closes.
 - **Right-click** selects which app to open (`.exe`, `.bat` or `app.py`).
 - Search order: the selected app, then the folder `tools\tracker-station` next to `G-Control.exe`, then the installed Tracker Station. A copied folder needs the Python that `PXLABS_TrackerStation_Setup` installs once per PC.
 
@@ -261,14 +261,16 @@ The mapping recording itself never counts. The operator still gives the final ye
 |---|---|
 | `✓ reloc passed` | the rover can find itself on this map (companion check) |
 | `✗ reloc failed` | do not use this map for navigation; record again |
-| `reloc: not checked` | no check run yet |
+| `no test result saved` | no result stored with this map (it may have been tested) |
 
 6.5.2 Press **View** on a map. G-Control downloads it once (up to 3 minutes the first time) and keeps a verified copy (§3.4). The map is shown in the Indoor tab and becomes the map used by the Fly View indoor map (§6.8).
 
 6.5.3 View options:
 - **Clean** — shows a filtered floor plan (floor blue, walls white). Small specks are removed, so small obstacles may be hidden. Untick to see the raw map; the filter then does not run.
+- **`map start (0,0)`** — the blue circle is where the mapping drive started, **not the rover**.
+- **Rover** — a box at true size, arrow = front, drawn only when its position on this map is confirmed. Otherwise the top line says why (`rover not shown: …`).
 - **Heading up** (Live view) — the rover's front always points up.
-- **Live** — live lidar around the rover, on odometry (drifts; display only).
+- **Live** — live lidar around the rover, on odometry (drifts; display only). The stream runs while this view is open and stops when the saved map is shown.
 
 ### 6.6 Procedure D — Named places
 
@@ -541,7 +543,7 @@ Exit codes: 0 OK, 1 unknown map, 2 bad input, 3 ROZ-NAV2 not reachable; SSH erro
 | `no Qt platform plugin could be initialized` | the runtime folder was copied to another location | start G-Control from its original folder |
 | **Start mapping** refused or not available | a map build is running | wait for the end of the build (§6.4.3) |
 | Start not available: `Rover does not report if its position is known: update the companion` | the rover still runs the old nav manager | deploy the companion update (§13.21) |
-| Start not available: `Rover position not found on this map yet` | no accepted map match in the last 5 s | wait about half a minute, or drive a little in Manual |
+| Start not available: `Rover position not found on this map yet` | no accepted map match in the last 5 s | wait at least 30 s; if it stays, drive a little in Manual |
 | `TRK OFF` | tracker bridge not running (it starts by itself only in cluster mode) | start the bridge, see the Tracker Station manual |
 | `Comp` grey/red, Indoor says companion not reachable | WFB link or SSH address | check the link chips and Settings → PXLABS (§4.1) |
 | Sensor row `not measured` after reconnect | status not refreshed | press **Check status** |
@@ -604,6 +606,8 @@ Exit codes: 0 OK, 1 unknown map, 2 bad input, 3 ROZ-NAV2 not reachable; SSH erro
 | 13.12 | **Move to MAVLink (to plan, operator 2026-12-24):** AutoNav (preview, Send, Start, STOP, Cancel, status/keep-alive) and the other functions that use SSH today (mapping, places, missions, camera, WFB tools), so that everything runs over the one vehicle link. SSH stays only as a maintenance path. | G-Control + companion |
 | 13.15 | Pass rule for the relocalisation test: decided 2026-12-24 (§6.4a.8). Rover command that stores the result per recording is still to be built | companion |
 | 13.21 | Rover side of the `localised` check (`ros2_ws` `5540961`) is not deployed. Until then this G-Control offers no Start | operator go |
+| 13.22 | 🔴 "Do not enter" areas on `Indoor_House_nocrop`: glass balcony door and the bureaus. **No indoor AutoNav on the floor before they exist and Start is refused without them** | companion, then G-Control + operator |
+| 13.23 | Manual drive with live matching 2026-12-25: 394 of 394 frames after the first match, 18.5 m, three rooms; one position jump at the upper doorway, cause unknown, one slow repeat wanted | operator + companion |
 | 13.16 | After **Stop & save**, verify the recording on the rover (folder, size, duration) before reporting success | G-Control |
 | 13.17 | Relocalisation recording as a guided step after the build; map status `built / reloc recorded / passed / failed` | G-Control |
 | 13.18 | Log of every companion command with time and result | G-Control + companion |
