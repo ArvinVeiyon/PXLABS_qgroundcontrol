@@ -10,6 +10,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 #include <QTcpSocket>
@@ -34,7 +35,7 @@ public:
     double  elevation() const { return _elevation; }
     double  distance()  const { return _distance; }
 
-    // Opens Tracker Station (a second click while it is open does nothing).
+    // Opens Tracker Station (or brings its window to the front if it is open).
     // It is independent of G-Control and stays open when G-Control closes.
     // Search order: the app the operator selected, <G-Control>/tools/tracker-station,
     // then the normal Tracker Station installation.
@@ -52,7 +53,7 @@ private:
     void _onReadyRead();
     void _setOffline();
     void _handle(const QByteArray& line);
-    bool _stationRunning() const;
+    bool _showOpenStation() const;
     QString _findStation() const;
 
     QTcpSocket _sock;
@@ -61,7 +62,7 @@ private:
     QByteArray _buf;
     QString    _host;
     quint16    _port = 7411;
-    qint64     _stationPid = 0;
+    QElapsedTimer _launched;
     bool       _live = false;
     bool       _waiting = false;      // one request in flight at a time
     int        _skip = 0;             // reconnect back-off, in poll ticks

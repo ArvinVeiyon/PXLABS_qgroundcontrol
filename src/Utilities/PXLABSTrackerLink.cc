@@ -21,6 +21,7 @@ constexpr int    kPollMs       = 1000;
 constexpr int    kStaleMs      = 5000;
 constexpr int    kRetryTicks   = 5;        // no bridge: try again every 5 s
 constexpr int    kMaxBuffer    = 65536;
+constexpr int    kLaunchMs     = 8000;     // time for the Tracker Station window to appear
 constexpr double kFreshFixS    = 5.0;      // older vehicle position: distance not shown
 
 double number(const QJsonObject& o, const char* key)
@@ -127,20 +128,29 @@ void PXLABSTrackerLink::_setOffline()
     emit statusChanged();
 }
 
-bool PXLABSTrackerLink::_stationRunning() const
+// Bring an open Tracker Station window to the front. A process without a window does not count:
+// one was found alive after its window had closed, and it must not block a new start.
+bool PXLABSTrackerLink::_showOpenStation() const
 {
 #ifdef Q_OS_WIN
-    if (_stationPid <= 0) {
+    HWND found = nullptr;
+    EnumWindows([](HWND hwnd, LPARAM out) -> BOOL {
+        wchar_t title[128] = {};
+        if (IsWindowVisible(hwnd) && GetWindowTextW(hwnd, title, 128) > 0
+            && QString::fromWCharArray(title).startsWith(QLatin1String("PXLABS Tracker Station "))) {
+            *reinterpret_cast<HWND*>(out) = hwnd;
+            return FALSE;
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&found));
+    if (!found) {
         return false;
     }
-    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(_stationPid));
-    if (!h) {
-        return false;
+    if (IsIconic(found)) {
+        ShowWindow(found, SW_RESTORE);
     }
-    DWORD code = 0;
-    const bool running = GetExitCodeProcess(h, &code) && code == STILL_ACTIVE;
-    CloseHandle(h);
-    return running;
+    SetForegroundWindow(found);
+    return true;
 #else
     return false;
 #endif
@@ -209,7 +219,8 @@ QString PXLABSTrackerLink::setStationApp(const QString& file)
 
 QString PXLABSTrackerLink::launchStation()
 {
-    if (_stationRunning()) {
+    // The window needs a few seconds to appear: ignore further clicks until then.
+    if (_showOpenStation() || (_launched.isValid() && _launched.elapsed() < kLaunchMs)) {
         return QString();
     }
     QString file = _findStation();
@@ -242,9 +253,9 @@ QString PXLABSTrackerLink::launchStation()
         program = QStringLiteral("cmd.exe");
         args << QStringLiteral("/c") << QDir::toNativeSeparators(file);
     }
-    if (!QProcess::startDetached(program, args, workDir, &_stationPid)) {
-        _stationPid = 0;
+    if (!QProcess::startDetached(program, args, workDir)) {
         return tr("Tracker Station could not be started:\n%1").arg(QDir::toNativeSeparators(file));
     }
+    _launched.start();
     return QString();
 }
