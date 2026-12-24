@@ -44,6 +44,19 @@ TestCase {
         const img = cm2.children[0].getContext("2d").getImageData(0, 0, 40, 40)
         verify(px(img, 28, 28)[3] === 255, "small room still drawn " + px(img, 28, 28))
     }
+    // Qt 6.11.1 createImageData() drives the JS memory counter below zero when it is freed: every
+    // allocation then runs a full garbage collection and the UI freezes (2026-12-24).
+    Component { id: cmDyn; PXLABSCleanMap { width: 516; height: 440 } }
+    function churnMs() { const t = Date.now(); let n = 0; for (let i = 0; i < 20000; ++i) n += ("k" + i).charAt(1).length; return Date.now() - t }
+    function test_zz_memory_counter_survives_clean_map() {
+        for (let k = 0; k < 3; ++k) {
+            const o = cmDyn.createObject(tc, { mapView: { name: "h", url: Qt.resolvedUrl("clean_synthetic_house.png").toString(), width: 258, height: 220, sha256: "h" + k } })
+            tryVerify(function() { return o.ready }, 8000)
+            o.destroy(); wait(50); gc(); wait(20); gc()
+        }
+        const ms = churnMs()
+        verify(ms < 1000, "20000 small strings took " + ms + " ms")
+    }
     function test_large_map_falls_back() {
         tryVerify(function() { return cmBig.fallback.length > 0 }, 5000)
         verify(!cmBig.ready)

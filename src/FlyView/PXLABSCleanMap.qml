@@ -144,17 +144,30 @@ Item {
             // 3. walls = occupied cells within 2 px of that floor (clutter elsewhere dropped)
             const near = dilate(dilate(floor))
             const fc = _root.floorColor, wc = _root.wallColor, uc = _root.unknownColor
-            const ua = Math.round(uc.a * 255)
-            // Write into a fresh buffer: Qt 6.11 ignores edits made to a getImageData() result.
-            const out = ctx.createImageData(w, h)
-            const o = out.data
-            for (let i = 0, p = 0; i < N; ++i, p += 4) {
-                const col = (occ[i] && near[i]) ? wc : floor[i] ? fc : uc
-                o[p] = Math.round(col.r * 255); o[p + 1] = Math.round(col.g * 255); o[p + 2] = Math.round(col.b * 255)
-                o[p + 3] = col === uc ? ua : 255
-            }
+            // Draw horizontal runs with fillRect. NEVER use createImageData() here: Qt 6.11.1 frees its
+            // buffer from the JS memory counter without having added it. The counter goes below zero,
+            // every JS allocation then runs a full garbage collection and the whole UI freezes
+            // (2026-12-24, live lidar + saved map). Edits to a getImageData() result are ignored by Qt 6.11.
             ctx.clearRect(0, 0, w, h)
-            ctx.putImageData(out, 0, 0, 0, 0, w, h)
+            if (uc.a > 0) { ctx.fillStyle = uc; ctx.fillRect(0, 0, w, h) }
+            function runs(kind, color) {
+                ctx.fillStyle = color
+                for (let y = 0; y < h; ++y) {
+                    let x0 = -1
+                    for (let x = 0; x <= w; ++x) {
+                        let hit = false
+                        if (x < w) {
+                            const i = y * w + x
+                            const wall = occ[i] && near[i]
+                            hit = kind === 1 ? !!wall : (!wall && !!floor[i])
+                        }
+                        if (hit) { if (x0 < 0) x0 = x }
+                        else if (x0 >= 0) { ctx.fillRect(x0, y, x - x0, 1); x0 = -1 }
+                    }
+                }
+            }
+            runs(0, fc)
+            runs(1, wc)
             _root._painted = _root._key
         }
     }

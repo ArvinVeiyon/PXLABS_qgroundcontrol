@@ -270,7 +270,7 @@ Item {
             PXLABSCleanMap {
                 id: flyClean
                 visible: _root.cleanMap && _root._mapReady && ready
-                mapView: _root._mapReady ? _root._mv : null
+                mapView: _root.cleanMap && _root._mapReady ? _root._mv : null   // filter runs only when Clean is on
                 x: mapImg.x; y: mapImg.y; width: mapImg.width; height: mapImg.height
             }
 

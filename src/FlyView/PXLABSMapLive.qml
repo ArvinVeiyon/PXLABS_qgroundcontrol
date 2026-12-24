@@ -105,13 +105,21 @@ Item {
 
     function clearPath() { path = []; updated() }
 
-    readonly property string _b64chars: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    // char code -> 6-bit value, -1 = not base64. A table and charCodeAt() allocate nothing per character.
+    readonly property var _b64rev: {
+        const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        const t = []
+        for (let c = 0; c < 128; ++c) t.push(-1)
+        for (let i = 0; i < 64; ++i) t[chars.charCodeAt(i)] = i
+        return t
+    }
     // base64 -> bytes -> uint16 little-endian ranges (mm); at most n values.
     function _decode(b64, n) {
-        const bytes = []
+        const bytes = [], rev = _b64rev
         let acc = 0, bits = 0
         for (let i = 0; i < b64.length; ++i) {
-            const v = _b64chars.indexOf(b64.charAt(i))
+            const code = b64.charCodeAt(i)
+            const v = code < 128 ? rev[code] : -1
             if (v < 0) continue                  // '=' padding or whitespace
             acc = (acc << 6) | v
             bits += 6
@@ -160,12 +168,13 @@ Item {
         if (mm !== null && mm.length === s.n) {
             const pts = []
             const a0 = typeof s.angle_min === "number" ? s.angle_min : 0
-            rangeMax = typeof s.range_max === "number" ? s.range_max : 25
+            const rMax = typeof s.range_max === "number" ? s.range_max : 25, inc = s.angle_inc
+            rangeMax = rMax
             for (let i = 0; i < mm.length; ++i) {
                 if (mm[i] <= 0) continue
                 const r = mm[i] / 1000
-                if (r > rangeMax) continue
-                pts.push({ a: a0 + i * s.angle_inc, r: r })
+                if (r > rMax) continue
+                pts.push({ a: a0 + i * inc, r: r })
             }
             scan = pts
             lastMs = Date.now()

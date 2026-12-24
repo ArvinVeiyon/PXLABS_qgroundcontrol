@@ -872,7 +872,7 @@ Rectangle {
                         anchors.fill: parent
                         unknownColor: "#0B0F16"          // opaque: covers the raw image underneath
                         visible: _root.cleanMap && mapImg.status === Image.Ready && ready
-                        mapView: mapImg.status === Image.Ready ? mapImg.mv : null
+                        mapView: _root.cleanMap && mapImg.status === Image.Ready ? mapImg.mv : null   // filter runs only when Clean is on
                     }
                     x: Math.max(0, (mapFlick.width - width) / 2)
                     y: Math.max(0, (mapFlick.height - height) / 2)
