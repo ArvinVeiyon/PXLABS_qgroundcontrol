@@ -4,7 +4,7 @@
 |---|---|
 | Document | PXL-GC-UM-001 |
 | Revision | K (draft for operator review) |
-| Date | 2026-12-25 |
+| Date | 2026-12-26 |
 | Applies to | G-Control 4.0.0, tag `PXLABS-v4.0.0-rc8` (commit `9c29d0587`) and later local builds |
 | Base | QGroundControl 5.1.5 (tag `qgc-v5.1.5-base`) |
 | Source | `E:\g-control-5.1.5` (branch `feature/g-control-5.1.5`); GitHub `ArvinVeiyon/PXLABS_qgroundcontrol`, branch `feature/PXLABS-qgc-v5.1.5-migration` |
@@ -44,16 +44,19 @@
 | New map step by step: record, build, blocked areas, accept; optional test drives | rover | Built; rover commands live since 2026-12-25; full run with one recording from G-Control still to be done (§6.4) |
 | Live lidar view (mount-corrected, heading-up) | rover | Built, operator-checked 2026-12-24 |
 | Fly View indoor map (Auto / Indoor / Outdoor), clean floor plan | rover | Built, operator-checked 2026-12-24 |
-| Named places (stored on the rover) | rover | Built, operator-checked (5 places on `house_map_v5`) |
+| Named places (stored on the rover) | rover | Built, operator-checked |
 | Mission editor | rover | Built (stored on this PC); runs from the AutoNav panel |
-| AutoNav panel: Go here / Mission, preview, Send, Start, STOP, Cancel | rover | Built; rover commands live, **Start locked on the rover** (§6.9) |
+| AutoNav panel: Go here / Mission, preview, Send, Start, STOP, Cancel | rover | Built and used with the real rover up to `Ready to arm` and 25 s armed (2026-12-26); **Start not used yet** (§2.5a) |
 | Live rover position on a saved map, starts by itself | rover | Working, operator-checked parked 2026-12-25; drive check pending (§6.8.4) |
 | "Maybe here" marker, **The rover is here** | rover | Built; rover command live since 2026-12-25 12:00; not yet used from G-Control (§6.8.6) |
 | Blocked areas (**Blocked** tab) | rover | Built; stored on the rover, first real save 2026-12-25; stopping at them not driven yet (§6.7a) |
-| Autonomous drive (companion `rover_nav_manager`) | rover | Unlocked by the operator 2026-12-25, **no self-driven run yet**: stop test and floor tests are open — see §6.10 |
+| Autonomous drive (companion `rover_nav_manager`) | rover | Unlocked by the operator 2026-12-25. Standing tests passed 2026-12-26. **No self-driven run yet: stop trials first (§2.5a)** |
+| Safety line, `too narrow here` | rover | Built, seen correct on the real map 2026-12-26; information only (§6.4) |
+| **Terra is on the floor** | rover | Working on the rover since 2026-12-26 (§6.10.1a) |
+| **Obstacle removed** | rover | Built in G-Control; hidden until the rover software supports it (§6.7a.7) |
 | Outdoor AutoNav | rover | Design agreed (§7), not built |
 
-> **WARNING** — The AutoNav **Start** slide (§6.9) can make the rover drive once the companion's nav manager is unlocked. At this revision the nav manager runs display-only and refuses every Start. Do not arm in AutoNav before the AutoNav stop test (§2.5) has passed with the wheels off the ground.
+> **WARNING** — **The rover is unlocked: the AutoNav Start slide (§6.9) can make it drive**, also after a restart of the rover. Driving and stopping by itself are not proven yet. Do not slide Start before the stop trials (§2.5a) are allowed and passed.
 
 ---
 
@@ -80,15 +83,31 @@
 | e | G-Control **Stop** (`nav-stop`) | wheels stop within ~0.1 s; plan kept, Start = continue |
 | f | Nav2 stops publishing (`controller_server` frozen, companion operator) | wheels stop within 0.5 s (`/cmd_vel` timeout) |
 
+> **NOTE:** Since 2026-12-26 the rover uses the wheel speed for its position indoors and must stand on the floor for it (§6.10.1a). This bench test can therefore not be done with a loaded indoor plan. The stops are proved on the floor instead, §2.5a. Lines (c) and (f) stay open.
+
 2.5.1 Line (a) answers the open PX4 question: does PX4 keep the last throttle when the mode changes? The companion cannot help there, because its commands no longer reach the motors.
 
 2.5.2 Lines (c) and (f) work only with the motion permit deployed (`autonav_mode`, `motion_permit.required:=true`). Without it a frozen manager does **not** stop the rover. Do not use `systemctl stop` for (c): that tests the polite cancel, not the guaranteed stop.
 
 2.5.3 Record the result and the time to stop for each line. Repeat after any PX4 or companion update that touches AutoNav.
 
+2.5a **Stop trials on the floor** (agreed 2026-12-26, all open). Only after the companion's review allows them and with the operator's own go for each drive. One person at the kill switch, one at G-Control. Straight free floor, speed 0.15 m/s.
+
+| # | Drive | Stop | Result |
+|---|---|---|---|
+| 1 | about 0.3 m | RC kill switch | ☐ |
+| 2 | about 0.3 m | RC to Manual, sticks centred | ☐ |
+| 3 | about 0.3 m | **STOP** in G-Control | ☐ |
+| 4 | 1 m goal | arrives and stops by itself | ☐ |
+| 5 | 2 m goal | arrives and stops by itself | ☐ |
+
+Passed = all wheels at rest within 1.0 s and 0.30 m of the action (proposed limits), then 3 s still. Any swinging, reversing or lost position: kill switch, no further drive that day.
+
+Standing tests passed on 2026-12-26: disarmed on the floor (plan sent, floor confirmed, 3 min ready, cancelled, repeated); 25 s armed in AutoNav without Start, wheels at rest, position uncertainty at most 0.29 m.
+
 2.6 **WARNING — Hold does not stop the rover indoors.** PX4 allows Hold only with a valid global position (GPS). Without it an ARMED rover refuses the change and **stays in AutoNav**, still driving. The **Pause** button of the original QGroundControl also requests Hold and is refused the same way. PX4 then reports "Switching to Hold is currently not available". Read in the PX4 source, not tried armed. Stop with G-Control **STOP**, RC to **Manual** with the sticks centred, or the RC kill switch (channel 12).
 
-2.6 **Installers are run by the operator only.** Builds are handed over with the install command; nobody installs on the operator's PC on their behalf.
+2.6a **Installers are run by the operator only.** Builds are handed over with the install command; nobody installs on the operator's PC on their behalf.
 
 2.7 **Mast DOWN for every indoor autonomous run** (operator decision 2026-12-24). The rover does not mark obstacles above about 0.40–0.46 m from the floor; Terra is 356 mm tall with the mast down and 687 mm with it up. G-Control does not ask for this yet (§13.19): check it by eye.
 
@@ -487,7 +506,7 @@ The slide appears only when the rover reports `in AutoNav, holding: slide Start`
 
 6.10.2 Setup is the same as PX4 Mission mode (plan and send in Manual, disarmed). One difference on purpose: in PX4, entering Mission mode starts the route at once; here entering AutoNav does not — only the Start slide does. As in PX4, a stopped plan stays loaded and can be continued.
 
-6.10.3 **Rover side (companion `rover_nav_manager`, ros2_ws `ee41761`, companion `4d6f8cd`)** — commands live on the rover. Start was unlocked by the operator on 2026-12-25; the AutoNav stop test (§2.5) is still open. When the rover is set to `display_only`, it refuses every Start:
+6.10.3 **Rover side (companion `rover_nav_manager`, ros2_ws `ee41761`, companion `4d6f8cd`)** — commands live on the rover. Start was unlocked by the operator on 2026-12-25; the stop trials (§2.5a) are still open. When the rover is set to `display_only`, it refuses every Start:
 
 | Command | Effect | Moves the rover? |
 |---|---|---|
@@ -784,12 +803,12 @@ Checked 2026-12-25 against tag `qgc-v5.1.5-base` by reading every changed line. 
 | # | Item | Owner |
 |---|---|---|
 | 13.1 | Live position: check while driving in Manual. Start / stop button: done (rev H) | operator |
-| 13.2 | Rover nav manager live, display-only. Unlock only after the AutoNav stop test (§2.5) | companion + operator |
-| 13.3 | AutoNav panel built (rev D); needs the evening bench test with the rover (§12.10–12.18) | operator |
+| 13.2 | Rover nav manager: unlocked by the operator 2026-12-25 and stays so after a restart. Not proven in motion | companion + operator |
+| 13.3 | AutoNav panel: Preview, Send, floor question, Cancel used with the rover 2026-12-26. Start, STOP and Continue open (§2.5a) | operator |
 | 13.11 | Keep the plan after a stop, `nav-stop`, Start guard (`stop_seq` + `plan_id`): done by the companion (offline, `ee41761`) | — |
 | 13.13 | Status stream: rover's own `nav-watch` only, with acknowledged heartbeat, live 2026-12-25. Check before installation: 81 of 81 answers | done |
-| 13.14 | Indoor position accuracy: the rover refuses Start above `eph` 3.0 m; indoor value unknown until measured | operator decision |
-| 13.4 | AutoNav stop test (§2.5), wheels off | operator + companion |
+| 13.14 | Position uncertainty indoors, measured 2026-12-26 at standstill: 0.09 to 0.71 m in 3 min disarmed, 0.13 to 0.29 m in 25 s armed. The rover refuses above 3.0 m. While driving: open | operator + companion |
+| 13.4 | 🔴 Stop trials on the floor (§2.5a). Lines (c) and (f) of §2.5 have no agreed replacement yet | operator + companion |
 | 13.5 | Outdoor safety tests: RC loss, kill switch, standoff | operator |
 | 13.6 | Speed / time limits confirmed by the operator | operator |
 | 13.7 | GPS-degraded outdoor policy: change `EKF2_*` (shared with drone) or rover AutoNav code only | operator decision |
@@ -798,8 +817,8 @@ Checked 2026-12-25 against tag `qgc-v5.1.5-base` by reading every changed line. 
 | 13.10 | RC8 installer | G-Control, after runtime acceptance |
 | 13.12 | **Move to MAVLink (to plan, operator 2026-12-24):** AutoNav (preview, Send, Start, STOP, Cancel, status/keep-alive) and the other functions that use SSH today (mapping, places, missions, camera, WFB tools), so that everything runs over the one vehicle link. SSH stays only as a maintenance path. | G-Control + companion |
 | 13.15 | Test drive rule: 80 % and position never lost, warning only (operator decision 2026-12-25, §6.4a). Replaces the 95 % rule of 2026-12-24 | done |
-| 13.21 | Rover nav manager runs display-only (`ros2_ws` `744dde6`): no Start possible | operator go |
-| 13.22 | Panel reports `no start guard (plan_id + stop_seq)` with the running manager: cause to be confirmed, must be solved before any drive test | companion |
+| 13.21 | Closed: the display-only mode ended 2026-12-25 (see 13.2) | done |
+| 13.22 | Start guard (`plan_id` + `stop_seq`): the message did not appear any more on 2026-12-26 with a loaded plan. Final check with the first Start | companion + operator |
 | 13.26 | Create a map from G-Control alone: built on both sides. Open: one complete run with a recording started from G-Control | operator |
 | 13.24 | First video picture came about 4 minutes after opening once: probably the fault of §10.7 (fixed); watch for it | operator |
 | 13.25 | 🔴 Blocked areas for the glass balcony door and the bureaus: storing works. **No indoor AutoNav on the floor before the areas are saved on the map in use and a test shows that the rover keeps out of them** | companion + operator |
@@ -820,3 +839,10 @@ Checked 2026-12-25 against tag `qgc-v5.1.5-base` by reading every changed line. 
 | 13.35 | Unsaved blocked areas and places survive a crash of G-Control (copy on this PC, §6.7a.4). Edits of the last half second can be lost. An area drawn on another version of the map is not offered again | done |
 | 13.36 | Movable PXLABS panels can be dragged over native controls. Keep them at the edge; the native controls below cannot be pressed there | operator |
 | 13.37 | **Future work (operator 2026-12-25): "Add an area to this map"**: drive only an unexplored room, starting and ending inside the known map; the rover builds a new copy with the room added, the old map stays. Not built. Until then record the whole place again in one drive (§6.3) | G-Control + companion |
+| 13.38 | Never-mapped floor counted as free for the route planner until 2026-12-25 23:11. Corrected on the rover, measured: 0 of 35,297 cells open; the rover checks it live and refuses Start (`unknown_space_open`) | done |
+| 13.39 | Before the first drive the companion adds: Start only with a running wheel speed bridge, stop when PX4 no longer uses the wheel speed, overspeed stop, no reverse, 0.15 m/s. New reason words are then added to G-Control | companion, G-Control |
+| 13.40 | Link loss while driving: the rover holds only after 5 s, at 0.30 m/s up to 1.5 m | operator + companion |
+| 13.41 | PX4 on the rover pauses for about 45 or 270 ms when it reports `Accelerometer sensor #N failure: Timeout`; cause open. Behaviour of the wheels during a pause not measured | companion |
+| 13.42 | The planning distance (0.10 m) will become adjustable from 0.10 to 0.30 m; G-Control already reads `safety_m` | companion |
+| 13.43 | `px4_unknown` when the live position is started is shown as the bare word: text comes with the next build (= the flight controller does not answer) | G-Control |
+| 13.44 | PX4 1.18 (`v1.18.0-3.0.0-beta1`) is built and published, not flashed. Needs companion software for 1.18; after the first mission | operator + companion |

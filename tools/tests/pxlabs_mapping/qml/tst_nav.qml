@@ -69,6 +69,9 @@ TestCase {
         nav.confirmFloor("a"); Pxlabs.last("nav-floor").cancelSilently(); tryVerify(function() { return !nav.confirmingFloor }, 1000); verify(nav.feedbackError)
         compare(Pxlabs.count("nav-floor"), 3)
     }
+    function test_every_new_rover_word_has_a_text() {
+        ["bridge_not_running", "gps_unknown", "wheel_speed_not_used", "floor_not_confirmed", "px4_unknown", "disarm_first", "unknown_space_open"].forEach(function(w) { verify(nav.reasonText(w) !== w, w) })
+    }
     function test_floor_not_asked_while_armed_and_faults_are_red() {
         connect("loaded", loaded(br("off", "confirm_floor", true, "a"), { px4: { autonav: false, armed: true } }))
         compare(nav.floorPlan, ""); verify(nav.bridgeText.indexOf("Disarm first") >= 0)

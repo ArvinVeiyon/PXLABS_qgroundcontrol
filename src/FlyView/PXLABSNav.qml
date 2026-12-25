@@ -621,6 +621,8 @@ Item {
         const t = {
             // "on the floor" and the position bridge
             floor_not_confirmed: qsTr("confirm first that Terra is on the floor"), confirm_floor: qsTr("confirm that Terra is on the floor"),
+            px4_unknown: qsTr("the flight controller does not answer: nobody can say if Terra is armed"),
+            wheel_speed_not_used: qsTr("PX4 does not use the wheel speed: disarm and confirm the floor again"),
             disarm_first: qsTr("disarm first"), unknown_space_open: qsTr("the planner does not close the unmapped floor: driving is refused, tell Terra's software side"),
             position_not_valid: qsTr("the position on the map is not confirmed"), not_used: qsTr("not used for 10 minutes: confirm the floor again"),
             waiting_for_px4: qsTr("waiting for PX4"), waiting_for_bridge: qsTr("waiting for the wheel speed"), moving: qsTr("the rover must stand still"),
