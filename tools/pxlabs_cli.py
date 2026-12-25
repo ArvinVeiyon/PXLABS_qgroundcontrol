@@ -76,11 +76,12 @@ MAP_EXIT_SSH = 4
 MAP_BUILD_ACTIONS = {"map-build-start": "build-start", "map-build-status": "build-status",
                      "map-build-stop": "build-stop"}
 # Live rover position on a saved map, display only (companion codex-work 5f58e88, 2026-12-25).
-MAP_LOC_ACTIONS = {"map-loc-start": "loc-start", "map-loc-stop": "loc-stop", "map-loc-status": "loc-status"}
+MAP_LOC_ACTIONS = {"map-loc-start": "loc-start", "map-loc-stop": "loc-stop", "map-loc-status": "loc-status",
+                   "map-loc-here": "loc-here"}
 MAP_BAG_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")      # bag folder name, no paths (contract R3)
 MAP_DEADLINE_S.update({"map-build-start": 40, "map-build-status": 20, "map-build-stop": 40,
                        "map-get": 230})            # map-get: companion ceiling 180 s + fetch
-MAP_DEADLINE_S.update({"map-loc-start": 190, "map-loc-stop": 65, "map-loc-status": 25})
+MAP_DEADLINE_S.update({"map-loc-start": 190, "map-loc-stop": 65, "map-loc-status": 25, "map-loc-here": 80})
 # Named places per map (companion 2026-12-24, codex-work 049598d): stored next to the
 # map on ROZ-NAV2, written atomically. put replaces the whole set; JSON on stdin.
 MAP_PLACES_ACTIONS = {"map-places-get": "places-get", "map-places-put": "places-put",
@@ -115,6 +116,10 @@ NAV_WATCH_REMOTE = ("bash -c " + shlex.quote(
     "while IFS= read -r -t 0.05 x; do hb=$x; done; "
     "printf '{\"hb\":\"%s\"}\\n' \"${hb//[^0-9]/}\"; "
     + MAP_CMD + " nav-status; done"))
+# The rover's own nav-watch answers all beats from ONE process; the loop above starts python + ssh on the
+# companion for every beat and takes CPU from the video (2026-12-25). It is used only if its answers carry
+# the beat id ("hb"); without it a late status could not be told from a fresh one -> the loop above.
+NAV_WATCH_NATIVE = MAP_CMD + " nav-watch"
 NAV_BEAT_RE = re.compile(r"[0-9]{1,12}")
 
 
@@ -1254,10 +1259,21 @@ def nav_validate(action, doc):
     return "unexpected input"
 
 
-def ssh_stream_heartbeat(host, port, username, password, command):
+def _has_beat_id(line):
+    try:
+        o = json.loads(line)
+    except ValueError:
+        return False
+    return isinstance(o, dict) and isinstance(o.get("hb"), str) and bool(NAV_BEAT_RE.fullmatch(o["hb"]))
+
+
+def ssh_stream_heartbeat(host, port, username, password, command, prefer=None):
     """Like ssh_stream_lines, but keeps the remote stdin open. Each beat id G-Control writes to OUR
     stdin is forwarded once (only the newest if several are waiting); nothing is ever sent on our own.
-    Our stdin closed -> close the session."""
+    Our stdin closed -> close the session.
+    prefer: a lighter command. `command` starts first, so the first answer is never delayed (G-Control
+    sends ONE beat and refuses an answer older than 4 s). After the first answer `prefer` runs beside it
+    and gets the same beats; only if its first line carries the beat id does it take over."""
     ssh = _trusted_client()
     lock = threading.Lock()
     state = {"pending": None, "eof": False}
@@ -1282,6 +1298,7 @@ def ssh_stream_heartbeat(host, port, username, password, command):
         channel.exec_command(command)
         buf = b""
         last_rx = time.monotonic()
+        trial, trial_buf, trial_until = None, b"", 0.0
         while True:
             if state["eof"]:
                 return 0                                   # G-Control closed us: end the session
@@ -1298,6 +1315,38 @@ def ssh_stream_heartbeat(host, port, username, password, command):
                         line, buf = buf.split(b"\n", 1)
                         sys.stdout.write(line.decode(errors="ignore") + "\n")
                     sys.stdout.flush()
+                    if prefer is not None:                 # the normal way works: try the lighter one
+                        try:
+                            trial = transport.open_session(timeout=3)
+                            trial.exec_command(prefer)
+                            trial_until = time.monotonic() + 8
+                        except Exception:
+                            trial = None
+                        prefer = None
+            if trial is not None:
+                keep = True
+                try:
+                    if beat is not None:
+                        trial.sendall(beat.encode() + b"\n")
+                    if trial.recv_ready():
+                        trial_buf += trial.recv(65536)
+                    if b"\n" in trial_buf:
+                        if _has_beat_id(trial_buf.split(b"\n", 1)[0].decode(errors="ignore")):
+                            channel.close()
+                            channel, buf, trial = trial, b"", None
+                            last_rx = time.monotonic()
+                            lines, _, buf = trial_buf.rpartition(b"\n")
+                            sys.stdout.write(lines.decode(errors="ignore") + "\n")
+                            sys.stdout.flush()
+                            continue
+                        keep = False
+                    elif trial.exit_status_ready() or time.monotonic() > trial_until:
+                        keep = False
+                except Exception:                          # never disturbs the working channel
+                    keep = False
+                if trial is not None and not keep:
+                    trial.close()
+                    trial = None
             if channel.recv_stderr_ready():
                 sys.stderr.write(channel.recv_stderr(65536).decode(errors="ignore"))
                 sys.stderr.flush()
@@ -1357,7 +1406,7 @@ def companion_actions(args, cfg):
         return map_get_fetch(ip, port, username, password, args.name)
 
     if action == "nav-watch":
-        return ssh_stream_heartbeat(ip, port, username, password, NAV_WATCH_REMOTE)
+        return ssh_stream_heartbeat(ip, port, username, password, NAV_WATCH_REMOTE, prefer=NAV_WATCH_NATIVE)
 
     if action in NAV_MAP_ACTIONS or action in NAV_ACTIONS or action in MAP_MISSIONS_ACTIONS:
         argv = [MAP_CMD, {**NAV_MAP_ACTIONS, **NAV_ACTIONS, **MAP_MISSIONS_ACTIONS}[action]]
@@ -1450,11 +1499,17 @@ def companion_actions(args, cfg):
 
     if action in MAP_BUILD_ACTIONS or action in MAP_LOC_ACTIONS:
         argv = [MAP_CMD, {**MAP_BUILD_ACTIONS, **MAP_LOC_ACTIONS}[action]]
-        if action == "map-loc-start":
+        if action in ("map-loc-start", "map-loc-here"):
             if not MAP_LABEL_RE.fullmatch(args.name or ""):
                 print("ERROR: map name must be 1-40 chars: letters, digits, _ or -", file=sys.stderr)
                 return 2
             argv.append(args.name)
+        if action == "map-loc-here":
+            for value, limit in ((args.x, 10000.0), (args.y, 10000.0), (args.yaw, 6.3)):
+                if not re.fullmatch(r"-?[0-9]{1,5}(\.[0-9]{1,6})?", str(value)) or abs(float(value)) > limit:
+                    print("ERROR: map-loc-here needs --x --y (metres) and --yaw (radians)", file=sys.stderr)
+                    return 2
+                argv.append(str(value))
         if action == "map-build-start":
             if not MAP_BAG_RE.fullmatch(args.bag or ""):
                 print("ERROR: bag must be the recording folder name (letters, digits, _ or -, max 80)", file=sys.stderr)
@@ -1939,7 +1994,7 @@ def main():
         "reboot", "shutdown", "ssh-terminal",
         "map-record-start", "map-record-status", "map-record-stop", "map-list",
         "map-build-start", "map-build-status", "map-build-stop", "map-get", "map-live",
-        "map-loc-start", "map-loc-stop", "map-loc-status",
+        "map-loc-start", "map-loc-stop", "map-loc-status", "map-loc-here",
         "map-zones-get", "map-zones-put",
         "map-places-get", "map-places-put", "map-missions-get", "map-missions-put",
         "nav-plan-preview", "nav-goto-load", "nav-mission-load",
@@ -1956,6 +2011,9 @@ def main():
     p_comp.add_argument("--name",       default="",            help="camera-set-alias: alias (1-32 chars); map-get / map-places-* / map-missions-* / nav-*-load / nav-plan-preview: map name")
     p_comp.add_argument("--primary",    default="",            help="camera-apply: primary camera id/alias/dev")
     p_comp.add_argument("--secondary",  default="",            help="camera-apply: secondary PiP camera id/alias/dev")
+    p_comp.add_argument("--x",          default="",            help="map-loc-here: metres on the map")
+    p_comp.add_argument("--y",          default="",            help="map-loc-here: metres on the map")
+    p_comp.add_argument("--yaw",        default="",            help="map-loc-here: radians, CCW from +x")
     p_comp.add_argument("--label",      default="",            help="map-record-start: recording label (letters, digits, _ -)")
     p_comp.add_argument("--fast",       action="store_true",   help="map-record-status: skip topic-rate measurement")
     p_comp.add_argument("--bag",        default="",            help="map-build-start: recording folder name")

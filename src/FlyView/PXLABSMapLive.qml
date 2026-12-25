@@ -148,7 +148,11 @@ Item {
         if (!o || typeof o !== "object" || typeof o.phase !== "string" || !o.phase.length) return null
         const str = function(v) { return typeof v === "string" ? v : "" }
         const list = function(v) { return Array.isArray(v) ? v.filter(function(x) { return typeof x === "string" && x.length > 0 }) : [] }
-        return { phase: o.phase, reason: str(o.reason), waitingFor: list(o.waiting_for), trying: str(o.trying),
+        const num = function(v) { return typeof v === "number" && isFinite(v) }
+        const g = o.guess
+        const guess = g && typeof g === "object" && str(g.map).length && num(g.x) && num(g.y) && num(g.yaw)
+                      ? { map: g.map, x: g.x, y: g.y, yaw: g.yaw } : null
+        return { guess: guess, phase: o.phase, reason: str(o.reason), waitingFor: list(o.waiting_for), trying: str(o.trying),
                  map: str(o.map), sha: str(o.sha256), fits: list(o.fits), auto: o.auto === true }
     }
     property string error:     ""

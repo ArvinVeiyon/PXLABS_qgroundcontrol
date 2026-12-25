@@ -1130,6 +1130,13 @@ Rectangle {
                                                      || roverMark.onMap.problem || qsTr("place on the map not known yet"))
                 }
             }
+            PXLABSPlaceRover {
+                anchors.fill: mapFlick
+                z: 7
+                visible: recorder.mapView !== null && mapImg.status === Image.Ready && _root.locator !== null && _root.locator.wanted
+                locator: _root.locator; live: _root.live; mapView: recorder.mapView; originOk: _root._originOk
+                ox: mapImg.x - mapFlick.contentX; oy: mapImg.y - mapFlick.contentY; pxScale: _root._mapScale
+            }
             // Live lidar drawn ON the map at the rover's position: the points must lie on the walls.
             Canvas {
                 id: mapScan

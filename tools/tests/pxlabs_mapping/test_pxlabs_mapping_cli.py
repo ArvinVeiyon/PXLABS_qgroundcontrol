@@ -60,6 +60,11 @@ class Mapping(unittest.TestCase):
         for bad in ["", "a b", "x;reboot", "$(id)", "../x", "a\n"]:
             rc, calls = run(["companion", "map-loc-start", "--name=" + bad])
             self.assertEqual((rc, calls), (2, []), bad)
+        here = ["companion", "map-loc-here", "--name=house"]
+        self.assertEqual(run(here + ["--x=-1.250", "--y=3.000", "--yaw=-0.5236"]),
+                         (0, ["/home/roz/bin/rover-map loc-here house -1.250 3.000 -0.5236"]))
+        for bad in [["--x=1", "--y=2"], ["--x=nan", "--y=2", "--yaw=0"], ["--x=1;ls", "--y=2", "--yaw=0"], ["--x=1", "--y=2", "--yaw=90"]]:
+            self.assertEqual(run(here + bad), (2, []), bad)
         for action, remote in [("map-loc-stop", "loc-stop"), ("map-loc-status", "loc-status")]:
             rc, calls = run(["companion", action])
             self.assertEqual((rc, calls), (0, ["/home/roz/bin/rover-map " + remote]))
@@ -341,6 +346,74 @@ class Nav(unittest.TestCase):
              patch.object(cli, "pick_companion_host", return_value=("127.0.0.1", "2222")):
             self.assertEqual(cli.main(), 0)
         self.assertEqual(sh.call_args[0][4], r)
+
+
+class NavWatchPrefer(unittest.TestCase):
+    """The rover's own nav-watch is used only if its answers carry the beat id."""
+    def _run(self, native, beats=5, tail=0.0):
+        import io, os, threading, time as _t
+        cmds, out = [], io.StringIO()
+        class Chan:
+            def __init__(s): s.q = []; s.cmd = None; s.done = False
+            def exec_command(s, c):
+                s.cmd = c; cmds.append(c)
+                s.done = native is None and c == cli.NAV_WATCH_NATIVE
+            def sendall(s, b):
+                if s.done: raise OSError("Socket is closed")
+                hb = b.decode().strip()
+                if s.cmd == cli.NAV_WATCH_NATIVE:
+                    if native: s.q.append((native % hb).encode() + b"\n")
+                else:
+                    s.q.append(('{"hb":"%s"}\n{"ok":true,"state":"old"}\n' % hb).encode())
+            def recv_ready(s): return bool(s.q)
+            def recv(s, n): return s.q.pop(0)
+            def recv_stderr_ready(s): return False
+            def exit_status_ready(s): return s.done
+            def recv_exit_status(s): return 2
+            def close(s): pass
+        class Tr:
+            def set_keepalive(s, n): pass
+            def open_session(s, timeout=None): return Chan()
+            def is_active(s): return True
+        class Cli:
+            def connect(s, *a, **k): pass
+            def get_transport(s): return Tr()
+            def close(s): pass
+        r, w = os.pipe(); rf = os.fdopen(r); wf = os.fdopen(w, "w")
+        def feed():
+            for i in range(1, beats + 1): wf.write("%d\n" % i); wf.flush(); _t.sleep(0.15)
+            _t.sleep(tail)
+            wf.close()
+        threading.Thread(target=feed, daemon=True).start()
+        with patch.object(cli, "_trusted_client", return_value=Cli()), patch.object(sys, "stdin", rf), patch.object(sys, "stdout", out):
+            rc = cli.ssh_stream_heartbeat("h", 22, "u", "p", cli.NAV_WATCH_REMOTE, prefer=cli.NAV_WATCH_NATIVE)
+        return rc, cmds, out.getvalue()
+
+    BOTH = [cli.NAV_WATCH_REMOTE, cli.NAV_WATCH_NATIVE]       # the proven way always starts first
+
+    def test_native_with_beat_id_takes_over(self):
+        rc, cmds, out = self._run('{"ok":true,"state":"new","hb":"%s"}', beats=8)
+        self.assertEqual((rc, cmds), (0, self.BOTH))
+        self.assertTrue(out.startswith('{"hb":"1"}'))
+        self.assertGreaterEqual(out.count('"new"'), 4)
+        self.assertLessEqual(out.count('"old"'), 3)
+        self.assertGreater(out.rindex('"new"'), out.rindex('"old"'))
+    def test_native_without_beat_id_is_never_shown(self):
+        for line in ['{"ok":true,"state":"new","x":"%s"}', '{"ok":false,"error":"%s"}', 'text %s', '{"ok":true,"state":"new","hb":""}%.0s']:
+            rc, cmds, out = self._run(line)
+            self.assertEqual(cmds, self.BOTH)
+            self.assertNotIn('"new"', out); self.assertNotIn("error", out); self.assertNotIn("text", out)
+            self.assertEqual(out.count('"old"'), 5)           # not one answer of the proven way is lost
+    def test_one_probe_beat_is_answered(self):
+        # G-Control sends one beat and waits for its answer (broken on the real rover, 2026-12-25).
+        for native in ['{"ok":true,"state":"new","x":"%s"}', '{"ok":true,"state":"new","hb":"%s"}', None]:
+            rc, cmds, out = self._run(native, beats=1, tail=0.5)
+            self.assertTrue(out.startswith('{"hb":"1"}\n{"ok":true,"state":"old"}\n'), out)
+            self.assertEqual(out.count('"old"'), 1)
+    def test_rover_without_nav_watch(self):
+        rc, cmds, out = self._run(None)
+        self.assertEqual(cmds, self.BOTH)
+        self.assertEqual(out.count('"old"'), 5)
 
 
 class NavWatchHeartbeat(unittest.TestCase):

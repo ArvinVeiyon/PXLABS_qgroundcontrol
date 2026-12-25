@@ -130,6 +130,65 @@ TestCase {
         loc.press()
         verify(loc.changing)                                                  // locks AutoNav Start
     }
+    readonly property var g1: ({ map: "m1", x: 1.5, y: -2, yaw: 0.5 })
+    function test_guess_is_confirmed_unchanged() {
+        open(on(null)); phase("no_map_match", { guess: g1 })
+        compare(loc.guess, g1)
+        compare(n("loc-here"), 0)                                             // never by itself
+        loc.confirmGuess(); loc.confirmGuess()
+        compare(n("loc-here"), 1)
+        compare(Pxlabs.last("loc-here").args, ["loc-here", "m1", 1.5, -2, 0.5])
+        verify(loc.changing)
+        Pxlabs.last("loc-here").ok('{"ok":true}')
+        phase("valid", { map: "m1", guess: g1 }); compare(loc.guess, null)    // found: no grey marker
+    }
+    function test_guess_of_another_map_is_not_shown_here() {
+        open(on(null)); phase("no_map_match", { guess: { map: "m2", x: 0, y: 0, yaw: 0 } })
+        compare(loc.guess, null); loc.confirmGuess(); compare(n("loc-here"), 0)
+        phase("waiting_sensors", { guess: g1 }); compare(loc.guess, g1); verify(!loc.canPlace)
+        fakeLive.locFresh = false; compare(loc.guess, null)
+    }
+    function test_guess_opens_its_map_when_none_is_open() {
+        loc.mapName = ""; open(on(null))
+        phase("no_map_match", { guess: { map: "m2", x: 0, y: 0, yaw: 0 } })
+        tryVerify(function() { return openSpy.count > 0 }, 500)
+        compare(openSpy.signalArguments[0][0], "m2")
+    }
+    function test_operator_sets_the_place() {
+        open(on(null)); phase("no_map_match")
+        verify(loc.canPlace); loc.startPlacing()
+        loc.placePress(2, 3, 0.1); verify(!loc.canSendPlace)                  // no direction yet
+        loc.placeDrag(2.01, 3, 0.1); compare(loc.placed.yaw, null)            // a shaky click gives none
+        loc.placeDrag(2, 4, 0.1); fuzzyCompare(loc.placed.yaw, Math.PI / 2, 1e-6)
+        compare(loc.placed.x, 2)
+        loc.placePress(2.05, 3, 0.1); loc.placeDrag(5, 5, 0.1)                // on the rover: move
+        compare(loc.placed.x, 5); fuzzyCompare(loc.placed.yaw, Math.PI / 2, 1e-6)
+        loc.placePress(4, 5, 0.1); fuzzyCompare(Math.abs(loc.placed.yaw), Math.PI, 1e-6)   // beside it: turn
+        compare(loc.placed.x, 5)
+        loc.sendPlace()
+        const a = Pxlabs.last("loc-here").args; compare(a[2], 5); compare(a[3], 5)
+        verify(!loc.placing)
+    }
+    function test_placing_ends_when_it_no_longer_makes_sense() {
+        const begin = function() { phase("no_map_match"); loc.startPlacing(); verify(loc.placing) }
+        open(on(null)); begin()
+        fakeLive.locFresh = false; verify(loc.placing); verify(!loc.canSendPlace)   // short dropout: keep the drawing
+        fakeLive.locFresh = true
+        phase("valid", { map: "m1" }); verify(!loc.placing)
+        begin(); loc.mapName = "m2"; verify(!loc.placing)
+        fakeNav.driving = true; phase("no_map_match"); loc.startPlacing(); verify(!loc.placing)
+    }
+    function test_place_refused_or_not_supported() {
+        open(on(null)); phase("no_map_match", { guess: g1 })
+        loc.confirmGuess(); Pxlabs.last("loc-here").fail(2, '{"ok":false,"error":"unknown command \'loc-here\'"}')
+        Pxlabs.last("loc-status").ok(on(null))
+        verify(loc.statusText(null).indexOf("cannot take the place") >= 0, loc.statusText(null))
+        loc.confirmGuess(); Pxlabs.last("loc-here").fail(1, '{"ok":false,"error":"x","reason":"busy"}')
+        Pxlabs.last("loc-status").ok(on(null))
+        verify(loc.statusText(null).indexOf("not accepted") >= 0)
+        phase("searching"); verify(loc.statusText(null).indexOf("not accepted") >= 0)
+        phase("valid", { map: "m1" }); verify(loc.statusText(null).indexOf("not accepted") < 0)
+    }
     function test_choose_map() {
         open(offLine)
         phase("choose_map", { fits: ["a", "b"] })

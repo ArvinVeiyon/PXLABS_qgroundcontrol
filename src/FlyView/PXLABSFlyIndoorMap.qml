@@ -420,6 +420,14 @@ Item {
                 }
             }
 
+            PXLABSPlaceRover {
+                anchors.fill: parent
+                z: 7
+                visible: _root._mapReady && !_root.pipMode && _root.locator !== null && _root.locator.wanted
+                locator: _root.locator; live: _root.live; mapView: _root._mv; originOk: _root._originOk
+                ox: savedMap.offX; oy: savedMap.offY; pxScale: savedMap.zoom
+            }
+
             // Position on the map not known: the live lidar cannot be placed on it, so it is shown beside it.
             Rectangle {
                 visible: !_root._onMap.live && !_root.pipMode && _root.live !== null && _root.live.fresh

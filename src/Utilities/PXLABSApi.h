@@ -307,6 +307,13 @@ public:
     {
         return _run({_name, QStringLiteral("map-loc-start"), QStringLiteral("--name=") + map});
     }
+    // "The rover is here": place on a saved map, metres / radians. The rover's lidar must agree. No motion.
+    Q_INVOKABLE PXLABSRequest* locHere(const QString& map, double x, double y, double yaw)
+    {
+        return _run({_name, QStringLiteral("map-loc-here"), QStringLiteral("--name=") + map,
+                     QStringLiteral("--x=") + QString::number(x, 'f', 3), QStringLiteral("--y=") + QString::number(y, 'f', 3),
+                     QStringLiteral("--yaw=") + QString::number(yaw, 'f', 4)});
+    }
     Q_INVOKABLE PXLABSRequest* locStop() { return _run({_name, QStringLiteral("map-loc-stop")}); }
     Q_INVOKABLE PXLABSRequest* locStatus()
     {

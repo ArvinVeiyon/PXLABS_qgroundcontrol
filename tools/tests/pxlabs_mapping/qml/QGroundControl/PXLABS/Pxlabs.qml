@@ -39,6 +39,7 @@ QtObject {
         function locStart(map)               { const r = root._make("loc-start"); r.args = ["loc-start", map]; return r }
         function mapZonesGet(name)           { const r = root._make("zones-get"); r.args = ["zones-get", name]; return r }
         function mapZonesPut(name, json)     { const r = root._make("zones-put"); r.args = ["zones-put", name, json]; return r }
+        function locHere(map, x, y, yaw)     { const r = root._make("loc-here"); r.args = ["loc-here", map, x, y, yaw]; return r }
         function locStop()                   { return root._make("loc-stop") }
         function locStatus()                 { return root._make("loc-status", true) }
         function navStatus()                 { return root._make("nav-status") }

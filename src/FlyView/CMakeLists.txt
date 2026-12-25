@@ -29,6 +29,7 @@ qt_add_qml_module(FlyViewModule
         PXLABSMappingHud.qml
         PXLABSMapLive.qml
         PXLABSLocator.qml
+        PXLABSPlaceRover.qml
         PXLABSLiveCanvas.qml
         PXLABSFlyIndoorMap.qml
         PXLABSCleanMap.qml

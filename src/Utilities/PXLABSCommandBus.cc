@@ -85,6 +85,7 @@ int mapTimeoutS(const QStringList& args)
     if (a == "nav-status" || a == "nav-stop" || a == "nav-cancel") return 20;
     if (a == "map-loc-start")    return 195;  // companion: up to 60 s start, image copy, second start
     if (a == "map-loc-stop")     return 70;
+    if (a == "map-loc-here")     return 85;   // companion: own limit 75 s
     if (a == "map-loc-status")   return 30;
     if (a == "map-get")          return 240;  // companion: cold export up to 180 s + file fetch
     if (a == "map-record-stop")  return 85;   // companion: up to 60 s internal (MCAP finalise + bag info)
@@ -107,7 +108,7 @@ Permission permission(const QStringList& args)
             // Map build runs on ROZ-NAV2 (CPU only, no motion); map-get only reads a copy of the map.
             "map-build-start", "map-build-status", "map-build-stop", "map-get",
             // Live position on a saved map: display only on the rover, no motion.
-            "map-loc-start", "map-loc-stop", "map-loc-status",
+            "map-loc-start", "map-loc-stop", "map-loc-status", "map-loc-here",
             // Places: a list of names/positions stored next to the map. No motion, no radio.
             "map-zones-get", "map-zones-put",
             "map-places-get", "map-places-put", "map-missions-get", "map-missions-put",

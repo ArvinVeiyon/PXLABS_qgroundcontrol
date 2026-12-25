@@ -295,6 +295,12 @@ TestCase {
         verify(l({ map: "other" }).length > 0)
         verify(l({ sha: "bb" }).length > 0)
     }
+    function test_guess_is_read_or_ignored() {
+        const g = { map: "house", x: 1, y: -2, yaw: 0.5 }
+        compare(live._parseLoc({ phase: "searching", guess: g }).guess, g)
+        for (const bad of [null, undefined, 3, {}, { map: "house", x: 1, y: 2 }, { map: "", x: 1, y: 2, yaw: 0 }, { map: "h", x: "1", y: 2, yaw: 0 }])
+            compare(live._parseLoc({ phase: "searching", guess: bad }).guess, null)
+    }
     function test_service_state_line() {
         live.wanted = true
         const s = Pxlabs.streams[Pxlabs.streams.length - 1]

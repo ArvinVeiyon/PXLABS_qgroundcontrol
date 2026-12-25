@@ -38,6 +38,41 @@ Item {
     readonly property var  _ph: live !== null && live.locFresh === true ? live.loc : null
     readonly property var  choices: _ph !== null && _ph.phase === "choose_map" && !busy && !_moving ? _ph.fits : []
     signal openMap(string name)              // show the map the rover really uses
+    // ---- where the rover stands: the rover's guess, or the operator's word ----------------------
+    // The guess is the last place the rover knew (after a power-off somebody may have carried it), so it is
+    // only shown until the operator confirms it; the rover's lidar must agree as well (companion 2026-12-25).
+    readonly property bool _unplaced: _ph !== null && ["searching", "no_map_match", "choose_map"].indexOf(_ph.phase) >= 0
+    readonly property var  guess: _ph !== null && _ph.guess && (_unplaced || _ph.phase === "waiting_sensors")
+                                  && _ph.guess.map === mapName ? _ph.guess : null
+    readonly property bool canPlace: wanted && _unplaced && !busy && !_moving && mapName.length > 0
+    property bool placing: false
+    property var  placed:  null              // {x, y, yaw | null} set by the operator, map metres
+    property bool _dragMove: false
+    readonly property bool canSendPlace: canPlace && placing && placed !== null && placed.yaw !== null
+    readonly property bool _placeOver: !wanted || (_ph !== null && !_unplaced && _ph.phase !== "waiting_sensors")
+    on_PlaceOverChanged: if (_placeOver) {
+        cancelPlacing()
+        if (_hereBad) { _hereBad = false; _say("", false) }      // found after all: the old refusal is history
+    }
+    onMapNameChanged: cancelPlacing()
+    function confirmGuess()  { if (guess !== null && canPlace) _send("here", mapName, guess) }
+    function startPlacing()  { if (canPlace) { placed = null; placing = true } }
+    function cancelPlacing() { placing = false; placed = null }
+    // First press = the place, dragging = the direction. Later: drag on the rover moves it, beside it turns it.
+    function placePress(x, y, nearM) {
+        if (!placing) return
+        _dragMove = placed !== null && placed.yaw !== null && Math.hypot(x - placed.x, y - placed.y) <= nearM
+        if (placed === null || placed.yaw === null) placed = { x: x, y: y, yaw: null }
+        else if (!_dragMove) placeDrag(x, y, nearM)
+    }
+    function placeDrag(x, y, minM) {
+        if (!placing || placed === null) return
+        if (_dragMove) placed = { x: x, y: y, yaw: placed.yaw }
+        else if (Math.hypot(x - placed.x, y - placed.y) >= minM)
+            placed = { x: placed.x, y: placed.y, yaw: Math.atan2(y - placed.y, x - placed.x) }
+    }
+    function sendPlace() { if (!canSendPlace) return; const p = placed; cancelPlacing(); _send("here", mapName, p) }
+
     readonly property bool canPress: !busy && (otherMap || !_moving) &&
             (state_ === "running" || (state_ === "unknown" && noAnswer) || (state_ === "off" && mapName.length > 0))
     readonly property string buttonText: state_ === "starting" ? qsTr("Position: starting…")
@@ -70,12 +105,15 @@ Item {
     on_PhChanged: { _openTries = 0; _fromLive() }
     // No map open and the rover has confirmed one: open it. Repeated, because the recorder may not be
     // ready to fetch right after power-on; limited, so a failing fetch does not go on for ever.
+    // Also for the rover's guess: the operator must see it to confirm it.
+    readonly property string _mapToOpen: _ph === null ? "" : _ph.phase === "valid" ? _ph.map
+                                         : _unplaced && _ph.guess ? _ph.guess.map : ""
     property int _openTries: 0
     property int openRetryMs: 4000
     Timer {
         interval: _loc.openRetryMs; repeat: true; triggeredOnStart: true
-        running: _loc.wanted && _loc._ph !== null && _loc._ph.phase === "valid" && !_loc.mapName.length && _loc._openTries < 30
-        onTriggered: { _loc._openTries++; _loc.openMap(_loc._ph.map) }
+        running: _loc.wanted && _loc._mapToOpen.length > 0 && !_loc.mapName.length && _loc._openTries < 30
+        onTriggered: { _loc._openTries++; _loc.openMap(_loc._mapToOpen) }
     }
     function _phaseText() {
         const names = { camera: qsTr("camera"), lidar: qsTr("lidar"), wheels: qsTr("wheel data"), clock: qsTr("the clock") }
@@ -102,6 +140,7 @@ Item {
         return qsTr("Position not confirmed (%1)").arg(_ph.phase)       // a state this version does not know
     }
 
+    property bool   _hereBad: false          // the last place was refused: keep saying why
     property var    _req:     null
     property double _reqMs:   0
     property bool   _reqIsStatus: false
@@ -156,7 +195,7 @@ Item {
         if (!o.running && o.map && typeof o.reason === "string" && o.reason.indexOf("died") === 0)
             _say(qsTr("Live position is off: it stopped on the rover (restart or fault)."), false)
         else if (!o.running) { if (!noteBad) _say(qsTr("Live position is off."), false) }
-        else _say("", false)
+        else if (!_hereBad) _say("", false)
     }
     function _lost(why) {
         state_ = "unknown"
@@ -166,22 +205,30 @@ Item {
         if (wanted && _tries < maxTries) { retry.interval = retryMs * Math.pow(2, _tries); _tries++; retry.restart() }
     }
 
-    function _send(what, name) {
+    function _send(what, name, pose) {
         const map = name || mapName
-        state_ = what === "start" ? "starting" : "stopping"
+        _hereBad = false
+        state_ = what === "stop" ? "stopping" : "starting"
         noAnswer = false
         _tries = 0
-        _say(what === "start" ? qsTr("Starting the live position on %1.").arg(map) : qsTr("Stopping the live position…"), false)
-        const r = what === "start" ? Pxlabs.companion.locStart(map) : Pxlabs.companion.locStop()
+        _say(what === "here" ? qsTr("Telling the rover where it stands. The lidar must agree.")
+             : what === "start" ? qsTr("Starting the live position on %1.").arg(map) : qsTr("Stopping the live position…"), false)
+        const r = what === "here" ? Pxlabs.companion.locHere(map, pose.x, pose.y, pose.yaw)
+                : what === "start" ? Pxlabs.companion.locStart(map) : Pxlabs.companion.locStop()
         _track(r, false)
         const done = function(err) {
             if (!_done(r)) return
             const o = _reply(r.output)
             // A clear answer is shown; the real state is always asked afterwards.
-            if (o && o.ok === false)
+            if (what === "here" && /usage|unknown command|invalid choice/i.test(r.output || "") && !(o && o.reason))
+                _say(qsTr("The rover software cannot take the place from here yet: turn or move the rover a little."), true)
+            else if (o && o.ok === false && what === "here")
+                _say(qsTr("Place not accepted: %1").arg(_reason(o.reason) || String(o.error || "?")), true)
+            else if (o && o.ok === false)
                 _say((what === "start" ? qsTr("Position not started: %1") : qsTr("Position not stopped: %1"))
                      .arg(_reason(o.reason) || String(o.error || "?")) , true)
             else if (!o) _say(qsTr("No clear answer from the rover: checking."), true)
+            _hereBad = what === "here" && noteBad
             state_ = "unknown"
             check()
         }
@@ -191,6 +238,8 @@ Item {
 
     // One line for the operator: what the position is doing now.
     function statusText(onMap) {
+        if (busy && !_reqIsStatus && note.length) return note
+        if (_hereBad && noteBad && _unplaced) return note
         if (_ph !== null && !busy && !(noteBad && state_ === "off") && _ph.phase !== "valid" && _ph.phase !== "estimated") return _phaseText()
         if (state_ !== "running" || !onMap) return note
         if (onMap.state === "matched")   return qsTr("Position confirmed on %1").arg(mapName)
