@@ -239,6 +239,18 @@ TestCase {
         nav.livePositionProblem = ""
         verify(nav.startBlockers().join(" ").indexOf("only estimated") < 0)
     }
+    function test_start_needs_the_shown_map_and_the_same_position_epoch() {
+        connect("waiting_start", { plan_loaded: true, plan: { kind: "goto", plan_id: "a" } })
+        nav.shownMap = "other"
+        verify(nav.startBlockers().join(" ").indexOf("m1") >= 0)
+        nav.shownMap = "m1"
+        compare(nav.startBlockers(), [])
+        nav.livePositionEpoch = 4
+        const g = nav.startGuard()
+        nav.livePositionEpoch = 5                       // position interrupted during the slide
+        nav.start(g)
+        verify(!nav.starting)
+    }
     function test_start_unknown_outcome_warns() {
         connect("waiting_start", { plan_loaded: true, plan: { kind: "goto", plan_id: "a" } })
         nav.start(nav.startGuard())

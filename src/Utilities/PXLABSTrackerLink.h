@@ -28,6 +28,7 @@ class PXLABSTrackerLink : public QObject
 
 public:
     explicit PXLABSTrackerLink(QObject* parent = nullptr);
+    ~PXLABSTrackerLink() override;
 
     bool    live()      const { return _live; }
     QString state()     const { return _live ? _state : QString(); }

@@ -41,6 +41,19 @@ class Mapping(unittest.TestCase):
             rc, calls = run(["companion", action])
             self.assertEqual((rc, calls), (0, ["/home/roz/bin/rover-map " + remote]))
 
+    def test_live_position_commands(self):
+        rc, calls = run(["companion", "map-loc-start", "--name=house_v6"])
+        self.assertEqual((rc, calls), (0, ["/home/roz/bin/rover-map loc-start house_v6"]))
+        for bad in ["", "a b", "x;reboot", "$(id)", "../x", "a\n"]:
+            rc, calls = run(["companion", "map-loc-start", "--name=" + bad])
+            self.assertEqual((rc, calls), (2, []), bad)
+        for action, remote in [("map-loc-stop", "loc-stop"), ("map-loc-status", "loc-status")]:
+            rc, calls = run(["companion", action])
+            self.assertEqual((rc, calls), (0, ["/home/roz/bin/rover-map " + remote]))
+        with patch("sys.stdout"), patch("sys.stderr"):
+            rc, _ = run(["companion", "map-loc-start", "--name=x"], (False, "", "SSH error: timeout", -1))
+        self.assertEqual(rc, cli.MAP_EXIT_SSH)
+
     def test_label_40_ok_41_rejected(self):
         rc, calls = run(["companion", "map-record-start", "--label=" + "a" * 40])
         self.assertEqual((rc, len(calls)), (0, 1))

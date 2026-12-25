@@ -437,7 +437,10 @@ ApplicationWindow {
         id: _autoNav
         readonly property var _v: QGroundControl.multiVehicleManager.activeVehicle
         wanted: _v !== null && _v.groundRover === true
-        livePositionProblem: _mappingLive.driveProblem
+        readonly property var _map: _mappingRecorder.mapView
+        shownMap: _map ? _map.name : ""
+        livePositionProblem: _mappingLive.driveProblem(shownMap, _map ? _map.sha256 || "" : "", _autoNav)
+        livePositionEpoch: _mappingLive.positionEpoch
         armed:  _v !== null && _v.armed === true
         flightMode: _v !== null && _v.flightMode ? _v.flightMode : ""
     }
@@ -469,6 +472,16 @@ ApplicationWindow {
                   (_mappingRecorder.recState === "unknown" && _mappingRecorder.maybeRecording)))
     }
 
+    // PXLABS: "Show position" button: live rover position on the open map, on / off (display only)
+    property alias mappingLocator: _mappingLocator
+    PXLABSLocator {
+        id: _mappingLocator
+        live:    _mappingLive
+        nav:     _autoNav
+        wanted:  _mappingLive.wanted && _autoNav.wanted
+        mapName: _mappingRecorder.mapView ? _mappingRecorder.mapView.name : ""
+    }
+
     PXLABSIndoorView {
         id:             indoorView
         objectName:     "mainView_indoor"
@@ -477,6 +490,7 @@ ApplicationWindow {
         recorder:       _mappingRecorder
         live:           _mappingLive
         nav:            _autoNav
+        locator:        _mappingLocator
         places:         _mappingPlaces
         missions:       _mappingMissions
     }

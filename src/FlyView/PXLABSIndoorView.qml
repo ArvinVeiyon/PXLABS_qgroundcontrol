@@ -25,6 +25,7 @@ Rectangle {
 
     required property var recorder
     property var  live:   null          // PXLABSMapLive (shared, owned by MainWindow)
+    property var  locator: null         // PXLABSLocator (shared, owned by MainWindow): live position on / off
     property var  nav:    null          // PXLABSNav (shared, owned by MainWindow): rover position on the map
     property var  places: null          // PXLABSPlaces (shared, owned by MainWindow)
     property var  missions: null        // PXLABSMissions (shared, owned by MainWindow)
@@ -902,7 +903,7 @@ Rectangle {
                         readonly property var  mv:   recorder.mapView
                         readonly property var  onMap: mv !== null && _root.live !== null ? _root.live.onMap(mv.name, mv.sha256 || "", _root.nav)
                                                                                          : ({ state: "none", pose: null, live: false, problem: "" })
-                        readonly property bool shown: _root._originOk && onMap.pose !== null
+                        readonly property bool shown: _root._originOk && mapImg.status === Image.Ready && onMap.pose !== null
                         readonly property var  pose: shown ? onMap.pose : null
                         readonly property real perM: mv ? _root._mapScale / mv.resolution : 0     // screen px per metre
                         visible: shown
@@ -968,7 +969,8 @@ Rectangle {
                     wrapMode: Text.WordWrap
                     font.pointSize: ScreenTools.smallFontPointSize
                     color: "#FFB020"
-                    text: qsTr("Lidar now · place on the map not known yet")
+                    text: qsTr("Lidar now · %1").arg((_root.locator && _root.locator.wanted ? _root.locator.statusText(roverMark.onMap) : "")
+                                                     || roverMark.onMap.problem || qsTr("place on the map not known yet"))
                 }
             }
             // Live lidar drawn ON the map at the rover's position: the points must lie on the walls.
@@ -1053,6 +1055,12 @@ Rectangle {
                     visible: _root._canvasMode === "live"
                     text: qsTr("Clear path")
                     onClicked: if (_root.live) _root.live.clearPath()
+                }
+                QGCButton {
+                    visible: recorder.mapView !== null && _root.locator !== null && _root.locator.wanted
+                    enabled: visible && _root.locator.canPress
+                    text: _root.locator ? _root.locator.buttonText : ""
+                    onClicked: _root.locator.press()
                 }
                 Item { Layout.fillWidth: true }
                 QGCLabel {

@@ -400,6 +400,8 @@ Item {
     }
     // Objection from the live position line (PXLABSMapLive.driveProblem); "" = none.
     property string livePositionProblem: ""
+    property int    livePositionEpoch: -1        // rises when the rover's position was interrupted
+    property string shownMap: ""                 // map the operator sees; "" = none
     function startBlockers() {
         const r = []
         if (!wanted) { r.push(qsTr("No ground rover connected")); return r }
@@ -410,6 +412,7 @@ Item {
         else if (!localised) r.push(qsTr("Rover position not found on this map yet: drive a little in Manual")
                                + (status.loc_reason ? " (" + reasonText(status.loc_reason) + ")" : ""))
         if (localised && livePositionProblem.length) r.push(livePositionProblem)
+        if (shownMap.length && status.map !== shownMap) r.push(qsTr("Rover navigates on the map %1, not on the one shown").arg(status.map || "?"))
         if (status.setup_problem) r.push(qsTr("Rover setup fault: %1").arg(reasonText(status.setup_problem)))
         if (!planLoaded) r.push(qsTr("Nothing loaded: preview and Send a plan first"))
         const retarget = navState === "running" && plan !== null && plan.kind === "goto" && job !== null && job.kind === "goto" && newPlanOverJob
@@ -433,15 +436,15 @@ Item {
         const id = plan && typeof plan.plan_id === "string" && plan.plan_id.length ? plan.plan_id
                  : job && typeof job.plan_id === "string" && job.plan_id.length ? job.plan_id : ""
         if (!id.length) return null
-        return { plan_id: id, stop_seq: status.stop_seq, name: roverPlanName }
+        return { plan_id: id, stop_seq: status.stop_seq, name: roverPlanName, epoch: livePositionEpoch }
     }
     // expected: the guard captured when the operator BEGAN the slide. If the rover's plan or stop
     // counter changed since, nothing is sent (Codex R14B-4). The rover re-checks both.
     function start(expected) {
         if (startBlockers().length) return
         const g = startGuard()
-        if (!g || !expected || expected.plan_id !== g.plan_id || expected.stop_seq !== g.stop_seq) {
-            _say(qsTr("✗ The plan or stop state changed during the slide: nothing sent. Check and slide again."), true)
+        if (!g || !expected || expected.plan_id !== g.plan_id || expected.stop_seq !== g.stop_seq || expected.epoch !== g.epoch) {
+            _say(qsTr("✗ The plan, position or stop state changed during the slide: nothing sent. Check and slide again."), true)
             return
         }
         const req = Pxlabs.companion.navStart(JSON.stringify({ plan_id: g.plan_id, stop_seq: g.stop_seq }))

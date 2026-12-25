@@ -539,8 +539,8 @@ Item {
                 return
             }
             const ok = o && o.ok === true && _rec._isStr(o.local_png) && typeof o.width === "number" &&
-                       typeof o.height === "number" && typeof o.resolution === "number" &&
-                       Array.isArray(o.origin) && o.origin.length >= 2
+                       typeof o.height === "number" && typeof o.resolution === "number" && o.resolution > 0 &&
+                       Array.isArray(o.origin) && o.origin.length >= 2 && o.origin.every(function(v) { return typeof v === "number" && isFinite(v) })
             if (!ok) { _rec._say(qsTr("✗ Unexpected map reply."), true); return }
             _rec.mapView = { name: name, url: "file:///" + o.local_png.replace(/\\/g, "/"),
                              width: o.width, height: o.height, resolution: o.resolution,

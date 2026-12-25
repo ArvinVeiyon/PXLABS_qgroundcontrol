@@ -75,9 +75,12 @@ MAP_DEADLINE_S = {"map-record-start": 50, "map-record-status": 20,
 MAP_EXIT_SSH = 4
 MAP_BUILD_ACTIONS = {"map-build-start": "build-start", "map-build-status": "build-status",
                      "map-build-stop": "build-stop"}
+# Live rover position on a saved map, display only (companion codex-work 5f58e88, 2026-12-25).
+MAP_LOC_ACTIONS = {"map-loc-start": "loc-start", "map-loc-stop": "loc-stop", "map-loc-status": "loc-status"}
 MAP_BAG_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")      # bag folder name, no paths (contract R3)
 MAP_DEADLINE_S.update({"map-build-start": 40, "map-build-status": 20, "map-build-stop": 40,
                        "map-get": 230})            # map-get: companion ceiling 180 s + fetch
+MAP_DEADLINE_S.update({"map-loc-start": 190, "map-loc-stop": 65, "map-loc-status": 25})
 # Named places per map (companion 2026-12-24, codex-work 049598d): stored next to the
 # map on ROZ-NAV2, written atomically. put replaces the whole set; JSON on stdin.
 MAP_PLACES_ACTIONS = {"map-places-get": "places-get", "map-places-put": "places-put"}
@@ -1436,8 +1439,13 @@ def companion_actions(args, cfg):
             return MAP_EXIT_SSH
         return run_cmd(ok, out, err, st)
 
-    if action in MAP_BUILD_ACTIONS:
-        argv = [MAP_CMD, MAP_BUILD_ACTIONS[action]]
+    if action in MAP_BUILD_ACTIONS or action in MAP_LOC_ACTIONS:
+        argv = [MAP_CMD, {**MAP_BUILD_ACTIONS, **MAP_LOC_ACTIONS}[action]]
+        if action == "map-loc-start":
+            if not MAP_LABEL_RE.fullmatch(args.name or ""):
+                print("ERROR: map name must be 1-40 chars: letters, digits, _ or -", file=sys.stderr)
+                return 2
+            argv.append(args.name)
         if action == "map-build-start":
             if not MAP_BAG_RE.fullmatch(args.bag or ""):
                 print("ERROR: bag must be the recording folder name (letters, digits, _ or -, max 80)", file=sys.stderr)
@@ -1922,6 +1930,7 @@ def main():
         "reboot", "shutdown", "ssh-terminal",
         "map-record-start", "map-record-status", "map-record-stop", "map-list",
         "map-build-start", "map-build-status", "map-build-stop", "map-get", "map-live",
+        "map-loc-start", "map-loc-stop", "map-loc-status",
         "map-places-get", "map-places-put", "map-missions-get", "map-missions-put",
         "nav-plan-preview", "nav-goto-load", "nav-mission-load",
         "nav-start", "nav-status", "nav-stop", "nav-cancel", "nav-watch",

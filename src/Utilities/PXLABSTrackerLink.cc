@@ -54,6 +54,15 @@ PXLABSTrackerLink::PXLABSTrackerLink(QObject* parent)
     connect(&_staleTimer, &QTimer::timeout, this, [this]() { _sock.abort(); _skip = kRetryTicks; _setOffline(); });
 }
 
+PXLABSTrackerLink::~PXLABSTrackerLink()
+{
+    // The socket is destroyed after the members its signals would touch.
+    _pollTimer.stop();
+    _staleTimer.stop();
+    _sock.disconnect(this);
+    _sock.abort();
+}
+
 void PXLABSTrackerLink::_poll()
 {
     if (_sock.state() == QAbstractSocket::ConnectedState) {
@@ -90,12 +99,12 @@ void PXLABSTrackerLink::_onReadyRead()
 
 void PXLABSTrackerLink::_handle(const QByteArray& line)
 {
-    _waiting = false;
     const QJsonObject o = QJsonDocument::fromJson(line).object();
     const QString state = o.value(QLatin1String("state")).toString();
     if (state.isEmpty()) {
         return;                            // not a status reply: the stale timer decides
     }
+    _waiting = false;                      // only a real status ends the request (Codex 2026-12-25)
     _staleTimer.stop();
     _live = true;
     _state = state;
@@ -110,7 +119,7 @@ void PXLABSTrackerLink::_handle(const QByteArray& line)
     _bearing = bearing;
     _elevation = number(o, "el");
     const double age = number(o, "fix_age");
-    _distance = (age <= kFreshFixS) ? number(o, "vehicle_dist") : qQNaN();
+    _distance = (age >= 0.0 && age <= kFreshFixS) ? number(o, "vehicle_dist") : qQNaN();
     emit statusChanged();
 }
 

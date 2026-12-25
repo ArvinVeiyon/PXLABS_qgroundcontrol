@@ -87,22 +87,27 @@ Item {
     //             x, y, yaw, fix_age_s, xy_error_m, drive_valid, reason}. Works without AutoNav.
     property var    position:   null
     property double positionMs: 0
-    readonly property bool positionFresh: active && position !== null && positionMs > 0 && (_now - positionMs) < 2000
+    readonly property bool positionFresh: active && position !== null && _recent(positionMs)
+    // Age check that also fails when the PC clock was set back.
+    function _recent(ms) { const age = _now - ms; return ms > 0 && age >= 0 && age < 2000 }
 
     // Where the rover is on the map (name, sha256) being shown: {state, pose, live, problem}.
     // state: matched | estimated | none. The pose is null unless it belongs to exactly that map.
-    // A fresh position line decides alone; the AutoNav status is used only when the rover sends no line.
+    // Only a fresh position line counts. The AutoNav status has no map version (sha256), so it can never
+    // confirm a position here (Codex 2026-12-25).
     function onMap(mapName, mapSha, nav) {
         const no = function(why) { return { state: "none", pose: null, live: false, problem: why } }
-        if (!positionFresh) {
-            const why = nav ? nav.positionProblem(mapName) : qsTr("no position")
-            return why === "" ? { state: "matched", pose: nav.status.pose, live: false, problem: "" } : no(why)
-        }
+        if (!positionFresh)
+            return no(!active ? qsTr("no live data from the rover")
+                      : delayed ? qsTr("live data arrives late: waiting for fresh data")
+                      : lastLineMs <= 0 ? qsTr("connecting to the rover")
+                      : lines > 0 && _recent(lastLineMs) ? qsTr("live position is off on the rover")
+                      : qsTr("no live data from the rover"))
         const p = position
         const reason = p.reason.length ? (nav ? nav.reasonText(p.reason) : p.reason) : ""
         if (p.source === "gps") return no(qsTr("rover uses GPS now, not a saved map"))
         if (p.source !== "map") return no(reason || qsTr("position finding is off on the rover"))
-        if (p.map.length && p.map !== mapName) return no(qsTr("rover uses the map %1").arg(p.map))
+        if (p.map !== mapName || !mapName) return no(qsTr("rover uses the map %1").arg(p.map || "?"))
         if (!p.ref.length || !mapSha) return no(qsTr("cannot confirm the map version: open the map again"))
         if (p.ref !== mapSha) return no(qsTr("rover uses another version of this map: open the map again"))
         if (p.state === "invalid") return no(reason || qsTr("position lost"))
@@ -110,10 +115,14 @@ Item {
         if (!p.pose) return no(qsTr("no position in the live data"))
         return { state: p.state === "valid" ? "matched" : "estimated", pose: p.pose, live: true, problem: "" }
     }
-    // Why the position line does not allow AutoNav; "" = no objection (or no line: the nav status decides).
-    readonly property string driveProblem: !positionFresh || position.source === "none" || position.driveValid ? ""
-          : position.state === "estimated" ? qsTr("Position is only estimated: drive a little in Manual")
-          : qsTr("Rover position not confirmed yet")
+    // Why AutoNav may not start on the map being shown; "" = confirmed. No evidence = blocked (Codex 2026-12-25).
+    function driveProblem(mapName, mapSha, nav) {
+        const m = onMap(mapName, mapSha, nav)
+        if (m.state === "estimated") return qsTr("Position is only estimated: drive a little in Manual")
+        if (m.state !== "matched") return qsTr("Rover position not confirmed: %1").arg(m.problem)
+        return position.driveValid ? "" : qsTr("Rover does not allow AutoNav with this position yet")
+    }
+    readonly property int positionEpoch: positionFresh ? position.epoch : -1
 
     function _parsePosition(o) {
         const num = function(v) { return typeof v === "number" && isFinite(v) }
@@ -129,8 +138,8 @@ Item {
     }
     property string error:     ""
     property int    lines:     0
-    readonly property bool fresh:     active && lastMs > 0 && (_now - lastMs) < 2000   // scan
-    readonly property bool poseFresh: active && poseMs > 0 && (_now - poseMs) < 2000
+    readonly property bool fresh:     active && _recent(lastMs)   // scan
+    readonly property bool poseFresh: active && _recent(poseMs)
     onFreshChanged: updated()          // repaint when data goes stale (Codex R2-4)
     onPoseFreshChanged: updated()
     onPositionFreshChanged: updated()
@@ -140,6 +149,16 @@ Item {
     property var    _stream:   null
     property double _now:      Date.now()
     property int    _restartMs: 3000
+    // Late data: the rover's own time stamp must keep up with the PC clock. The two clocks are not compared
+    // directly: the smallest difference seen in this stream is the reference (Codex 2026-12-25).
+    property real   maxLagMs:   1500
+    property int    silentMs:   8000         // no line for this long: connect again
+    property int    firstLineMs: 25000       // the first line needs SSH login + ROS start
+    property bool   delayed:    false
+    property double lastLineMs: 0            // time of the last line of this stream
+    property double _openMs:    0
+    property double _lateMs:    0            // since when lines are late
+    property double _minOffset: NaN
     readonly property int _pathMax:  20000
     readonly property real _pathMinStep: 0.05
 
@@ -176,13 +195,33 @@ Item {
         let o
         try { o = JSON.parse(text) } catch (e) { return }
         if (!o || typeof o !== "object") return
-        if (o.ok === false) { error = o.error ? String(o.error) : qsTr("live stream error"); return }
+        if (o.ok === false) {               // never leave the previous picture standing
+            error = o.error ? String(o.error) : qsTr("live stream error")
+            _clear()
+            updated()
+            return
+        }
+        const now = Date.now()
+        lastLineMs = now
+        _now = now
         lines++
+        if (typeof o.t === "number" && isFinite(o.t)) {
+            const offset = now - o.t * 1000
+            if (isNaN(_minOffset) || offset < _minOffset) _minOffset = offset
+            delayed = offset - _minOffset > maxLagMs
+        } else delayed = true               // age unknown: do not show it as live
+        if (delayed) {
+            if (_lateMs <= 0) _lateMs = now
+            _clear()
+            updated()
+            return
+        }
+        _lateMs = 0
         error = ""
         rec = o.rec === true
         if (o.pose && typeof o.pose.x === "number" && typeof o.pose.y === "number" && typeof o.pose.yaw === "number") {
             pose = { x: o.pose.x, y: o.pose.y, yaw: o.pose.yaw }
-            poseMs = Date.now()
+            poseMs = now
             const p = path
             const last = p.length ? p[p.length - 1] : null
             if (!last || Math.hypot(pose.x - last.x, pose.y - last.y) >= _pathMinStep) {
@@ -192,11 +231,10 @@ Item {
             }
         } else {
             pose = null
+            poseMs = 0
         }
-        const now = Date.now()
         position = _parsePosition(o.position)
         positionMs = position !== null ? now : 0
-        _now = now                      // fresh at once, not at the next timer tick
         const s = o.scan
         const mm = (s && typeof s.n === "number" && s.n > 0 && typeof s.angle_inc === "number" &&
                     typeof s.r_mm_b64 === "string") ? _decode(s.r_mm_b64, s.n) : null
@@ -213,7 +251,7 @@ Item {
                 pts.push({ a: a0 + i * inc, r: r })
             }
             scan = pts
-            lastMs = Date.now()
+            lastMs = now
             if (s.mount && typeof s.mount.x === "number" && typeof s.mount.y === "number" && typeof s.mount.yaw === "number")
                 mount = { x: s.mount.x, y: s.mount.y, yaw: s.mount.yaw }
             const fp = s.footprint
@@ -222,8 +260,29 @@ Item {
                               pad: typeof fp.pad === "number" && fp.pad >= 0 && fp.pad < 0.5 ? fp.pad : defaultFootprint.pad }
         } else {
             scan = []
+            lastMs = 0
         }
         updated()
+    }
+
+    function _clear() {
+        pose = null
+        scan = []
+        position = null
+        lastMs = 0
+        poseMs = 0
+        positionMs = 0
+    }
+    // A stream that hangs, or stays late, is opened again. Display only: nothing on the rover restarts.
+    function _check() {
+        _now = Date.now()
+        if (_stream === null) return
+        if (_now < _openMs || _now < lastLineMs) { _openMs = _now; lastLineMs = 0; _clear(); updated() }   // PC clock set back
+        const silent = lastLineMs > 0 ? _now - lastLineMs > silentMs : _now - _openMs > firstLineMs
+        if (!silent && !(_lateMs > 0 && _now - _lateMs > silentMs)) return
+        _stop()
+        error = qsTr("Live data stopped: connecting again.")
+        if (wanted) restartTimer.restart()
     }
 
     function _start() {
@@ -232,13 +291,18 @@ Item {
         if (_stream !== null || !wanted) return
         const st = Pxlabs.companion.mapLive()
         _stream = st
-        st.line.connect(_live._onLine)
+        _openMs = Date.now()
+        lastLineMs = 0
+        _lateMs = 0
+        _minOffset = NaN
+        delayed = false
+        // A stopped stream can still deliver queued lines: only the current one counts.
+        st.line.connect(function(text) { if (_live._stream === st) _live._onLine(text) })
         st.finished.connect(function(code, err) {
             if (_live._stream !== st) return
             _live._stream = null
-            _live.scan = []
-            _live.pose = null
-            _live.position = null
+            _live._clear()
+            _live.rec = false
             _live.updated()
             if (err && err.length) _live.error = err
             if (_live.wanted) restartTimer.restart()
@@ -251,12 +315,8 @@ Item {
             _stream = null
             st.stop()
         }
-        pose = null
-        scan = []
-        lastMs = 0
-        poseMs = 0
-        position = null
-        positionMs = 0
+        _clear()
+        rec = false
         updated()
     }
 
@@ -264,5 +324,5 @@ Item {
     Component.onDestruction: _stop()
 
     Timer { id: restartTimer; interval: _live._restartMs; onTriggered: _live._start() }
-    Timer { interval: 500; repeat: true; running: _live.active; onTriggered: _live._now = Date.now() }
+    Timer { interval: 500; repeat: true; running: _live.active; onTriggered: _live._check() }
 }

@@ -36,6 +36,9 @@ QtObject {
         function navGotoLoad(map, json)      { const r = root._make("nav-goto-load"); r.args = ["nav-goto-load", map, json]; return r }
         function navMissionLoad(map, json)   { const r = root._make("nav-mission-load"); r.args = ["nav-mission-load", map, json]; return r }
         function navStart(g)                 { const r = root._make("nav-start"); r.args = ["nav-start", g]; return r }
+        function locStart(map)               { const r = root._make("loc-start"); r.args = ["loc-start", map]; return r }
+        function locStop()                   { return root._make("loc-stop") }
+        function locStatus()                 { return root._make("loc-status", true) }
         function navStatus()                 { return root._make("nav-status") }
         function navStop()                   { return root._make("nav-stop") }
         function navCancel()                 { return root._make("nav-cancel") }

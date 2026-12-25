@@ -33,6 +33,7 @@ Item {
     property var   places:    null         // PXLABSPlaces (MainWindow): shown here, edited in Indoor
     property var   missions:  null         // PXLABSMissions (MainWindow): selected route shown here
     property var   nav:       null         // PXLABSNav (MainWindow): AutoNav controller
+    property var   locator:   null         // PXLABSLocator (MainWindow): live position on / off
     property Item  mapItem:   null         // FlyViewMap, the area we cover
     property bool  pipMode:   false        // map shown small (picture-in-picture)
     property real  topInset:  0            // toolbar height when the map is full window
@@ -108,7 +109,7 @@ Item {
         try {
             const mv = JSON.parse(QGroundControl.loadGlobalSetting("pxlabs_fly_indoor_mapview", ""))
             if (mv && typeof mv.name === "string" && typeof mv.url === "string" && typeof mv.resolution === "number" &&
-                    Array.isArray(mv.origin) && typeof mv.width === "number" && typeof mv.height === "number")
+                    Array.isArray(mv.origin) && mv.resolution > 0 && mv.sha256 && mv.url.indexOf(mv.sha256) >= 0 && typeof mv.width === "number" && typeof mv.height === "number")
                 recorder.mapView = mv
         } catch (e) { }
     }
@@ -245,6 +246,14 @@ Item {
                 font.pointSize: ScreenTools.smallFontPointSize
                 color: "#FFB020"
                 text: qsTr("Rover position not known yet")
+            }
+            QGCLabel {
+                visible: _root.pipMode && _root._poseOnMap && _root._onMap.state === "estimated"
+                anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 4 }
+                z: 6
+                font.pointSize: ScreenTools.smallFontPointSize
+                color: "#FFB020"
+                text: qsTr("Position estimated")
             }
             function panBy(dx, dy) { follow = false; _userMoved = true; offX += dx; offY += dy }
             function zoomAt(x, y, f) {
@@ -494,6 +503,12 @@ Item {
                 text: qsTr("Fit")
                 onClicked: { savedMap.follow = false; savedMap.fit() }
             }
+            QGCButton {
+                visible: _root.indoorActive && _root._mv !== null && _root.locator !== null && _root.locator.wanted
+                enabled: visible && _root.locator.canPress
+                text: _root.locator ? _root.locator.buttonText : ""
+                onClicked: _root.locator.press()
+            }
         }
     }
 
@@ -643,7 +658,7 @@ Item {
                 border.color: "#2E9E5B"
                 property var snap: null
                 readonly property var guard: goPanel.nv.startGuard()
-                readonly property string guardKey: guard ? guard.plan_id + "|" + guard.stop_seq : ""
+                readonly property string guardKey: guard ? guard.plan_id + "|" + guard.stop_seq + "|" + guard.epoch : ""
                 function cancelSlide() { snap = null; slideMa.active = false; knob.x = 3 }
                 onGuardKeyChanged: if (snap !== null) cancelSlide()
                 onVisibleChanged: cancelSlide()
@@ -763,9 +778,10 @@ Item {
               : _root.cleanMap && flyClean.fallback.length ? flyClean.fallback
               : (_root._poseOnMap ? (_root._onMap.state === "matched" ? qsTr("✓ Rover position matches %1").arg(_root._mv.name)
                                         : qsTr("⚠ Position estimated from the wheels, last map match %1 s ago")
-                                              .arg(_root.live.position ? _root.live.position.fixAge.toFixed(0) : "?"))
+                                              .arg(_root.live.position && _root.live.position.fixAge >= 0 ? _root.live.position.fixAge.toFixed(0) : "?"))
                  : qsTr("⚠ Rover not shown: %1 · reference picture only")
-                       .arg(_root._onMap.problem || qsTr("no position")))
+                       .arg((_root.locator && _root.locator.wanted ? _root.locator.statusText(_root._onMap) : "")
+                            || _root._onMap.problem || qsTr("no position")))
                 + (_root.cleanMap && flyClean.ready ? qsTr(" · Clean = filtered, obstacles may be hidden") : "")
         text: _base + (_root.view === "map" && _root._mv && _root.missions && _root.missions.currentMission
                        ? qsTr(" · Route %1 (straight lines = order only)").arg(_root.missions.currentMission.name) : "")

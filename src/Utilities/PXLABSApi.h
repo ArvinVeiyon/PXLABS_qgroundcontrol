@@ -291,6 +291,17 @@ public:
     // minutes and must never delay a mapping Stop (Codex R3-4).
     Q_INVOKABLE PXLABSStream* mapGet(const QString& name);
 
+    // Live rover position on a saved map: display only, never drives (companion loc-*, 2026-12-25).
+    Q_INVOKABLE PXLABSRequest* locStart(const QString& map)
+    {
+        return _run({_name, QStringLiteral("map-loc-start"), QStringLiteral("--name=") + map});
+    }
+    Q_INVOKABLE PXLABSRequest* locStop() { return _run({_name, QStringLiteral("map-loc-stop")}); }
+    Q_INVOKABLE PXLABSRequest* locStatus()
+    {
+        return _run({_name, QStringLiteral("map-loc-status")}, PXLABSRequest::Background);
+    }
+
     // Live lidar + odom pose, NDJSON ~5 Hz (companion R2). Display only. Runs in
     // its own process, NOT on the command queue. Call stop() when done.
     Q_INVOKABLE PXLABSStream* mapLive();

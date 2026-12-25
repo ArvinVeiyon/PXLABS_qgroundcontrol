@@ -207,31 +207,89 @@ TestCase {
         compare(live.onMap("house", "", null).pose, null)        // version unknown
         pos({ reference_id: null })
         compare(live.onMap("house", "aa", null).pose, null)
-        compare(live.driveProblem, "")
+        pos({})
+        compare(live.driveProblem("house", "aa", null), "")
+        verify(live.driveProblem("house", "bb", null).length > 0)
+        pos({ map: "" })
+        compare(live.onMap("house", "aa", null).pose, null)      // no map name
     }
     function test_position_states() {
         ["finding", "invalid", "something_new"].forEach(function(st) {
             pos({ state: st })                                       // coordinates present, must not be drawn
             compare(live.onMap("house", "aa", null).pose, null, st)
             verify(live.onMap("house", "aa", null).problem.length > 0)
-            verify(live.driveProblem.length > 0, st)
+            verify(live.driveProblem("house", "aa", null).length > 0, st)
         })
         pos({ state: "estimated" })                                  // drive_valid true is not believed
         compare(live.onMap("house", "aa", null).state, "estimated")
-        verify(live.driveProblem.length > 0)
+        verify(live.driveProblem("house", "aa", null).length > 0)
         pos({ source: "gps" }); compare(live.onMap("house", "aa", null).pose, null)
         pos({ x: "1" });        compare(live.onMap("house", "aa", null).pose, null)
-        pos({ source: "none", drive_valid: false }); compare(live.driveProblem, "")
+        pos({ source: "gps" }); verify(live.driveProblem("house", "aa", null).length > 0)
+        pos({ source: "none", drive_valid: false }); verify(live.driveProblem("house", "aa", null).length > 0)
+        pos({ drive_valid: false }); verify(live.driveProblem("house", "aa", null).length > 0)
     }
-    function test_position_line_beats_nav_status_and_falls_back() {
+    function test_nav_status_never_confirms_a_position() {
         const nav = { status: { pose: { x: 9, y: 9, yaw: 0 } }, reasonText: function(r) { return r },
-                      positionProblem: function(m) { return m === "house" ? "" : "no" } }
-        compare(live.onMap("house", "aa", nav).pose.x, 9)            // no line: nav status
-        pos({ state: "finding" })
-        compare(live.onMap("house", "aa", nav).pose, null)           // a fresh line decides alone
-        Pxlabs.streams[Pxlabs.streams.length - 1].line(JSON.stringify({ t: 2, pose: null, scan: null, rec: false }))
+                      positionProblem: function(m) { return "" } }
+        compare(live.onMap("house", "aa", nav).pose, null)           // no stream
+        pos({ reference_id: "bb" })
+        compare(live.onMap("house", "aa", nav).pose, null)           // wrong version
+        Pxlabs.streams[Pxlabs.streams.length - 1].line(JSON.stringify({ t: 1, pose: null, scan: null, rec: false }))
         compare(live.position, null)
-        compare(live.onMap("other", "aa", nav).pose, null)
+        compare(live.onMap("house", "aa", nav).pose, null)           // line without position: still nothing
+        verify(live.driveProblem("house", "aa", nav).length > 0)
+    }
+    function test_error_line_clears_the_picture() {
+        pos({})
+        verify(live.positionFresh)
+        Pxlabs.streams[Pxlabs.streams.length - 1].line('{"ok":false,"error":"boom"}')
+        verify(!live.positionFresh)
+        compare(live.scan.length, 0)
+        compare(live.error, "boom")
+    }
+    function test_lines_of_a_stopped_stream_are_ignored() {
+        pos({})
+        const old = Pxlabs.streams[Pxlabs.streams.length - 1]
+        live.wanted = false
+        old.line(JSON.stringify({ t: 1, pose: { x: 5, y: 5, yaw: 0 }, scan: null, rec: true }))
+        compare(live.pose, null)
+        live.wanted = true
+        old.line(JSON.stringify({ t: 1, pose: { x: 5, y: 5, yaw: 0 }, scan: null, rec: true }))
+        compare(live.pose, null)
+        verify(!live.rec)
+    }
+    function test_queued_old_lines_are_not_live() {
+        live.wanted = true
+        const s = Pxlabs.streams[Pxlabs.streams.length - 1]
+        const p = { source: "map", state: "valid", map: "house", reference_id: "aa", epoch: 1, x: 1, y: 1, yaw: 0, drive_valid: true }
+        const send = function(t) { s.line(JSON.stringify({ t: t, pose: null, scan: null, rec: false, position: p })) }
+        send(1000)
+        verify(live.positionFresh)
+        send(990)                                                    // 10 s old
+        verify(live.delayed)
+        verify(!live.positionFresh)
+        compare(live.onMap("house", "aa", null).pose, null)
+        send(1000)                                                   // caught up
+        verify(live.positionFresh)
+    }
+    function test_silent_or_late_stream_is_opened_again() {
+        live._restartMs = 50
+        pos({})
+        const n = Pxlabs.streams.length, old = Pxlabs.streams[n - 1]
+        live._check()
+        compare(Pxlabs.streams.length, n)
+        live.silentMs = 20
+        wait(60)
+        live._check()
+        verify(old.stopped)
+        verify(!live.positionFresh)
+        tryVerify(function() { return Pxlabs.streams.length === n + 1 }, 1000)
+    }
+    function test_pc_clock_set_back() {
+        pos({})
+        live.positionMs = Date.now() + 60000
+        verify(!live.positionFresh)
     }
     function test_position_goes_stale() {
         pos({})

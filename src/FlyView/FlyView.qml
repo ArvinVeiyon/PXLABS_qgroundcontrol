@@ -93,6 +93,7 @@ Item {
                 places:         mainWindow.mappingPlaces
                 missions:       mainWindow.mappingMissions
                 nav:            mainWindow.autoNav
+                locator:        mainWindow.mappingLocator
                 mapItem:        mapControl
                 pipMode:        mapControl.pipState.state === mapControl.pipState.pipState   // detached window = full (R10B)
                 topInset:       pipMode ? 0 : toolbar.height
