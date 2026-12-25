@@ -24,6 +24,7 @@ Canvas {
     Connections {
         target: _zc.zones
         function onZonesChanged()   { _zc.requestPaint() }
+        function onClearedChanged() { _zc.requestPaint() }
         function onDraftChanged()   { _zc.requestPaint() }
         function onBadZoneChanged() { _zc.requestPaint() }
     }
@@ -38,6 +39,13 @@ Canvas {
         const trace = function(poly) { ctx.beginPath(); poly.forEach(function(p, i) { if (i) ctx.lineTo(sx(p), sy(p)); else ctx.moveTo(sx(p), sy(p)) }) }
         ctx.font = "bold 11px sans-serif"
         ctx.textAlign = "center"
+        ;(zones.cleared || []).forEach(function(z) {             // obstacle removed: dashed blue, under the blocked areas
+            const sel = z.id === selected
+            trace(z.polygon); ctx.closePath()
+            ctx.fillStyle = "rgba(64,160,255,0.22)"; ctx.fill()
+            ctx.strokeStyle = z.id === zones.badZone ? "#FFB020" : sel ? "#FFFFFF" : "#50A8FF"
+            ctx.lineWidth = 2; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([])
+        })
         zones.zones.forEach(function(z) {
             const bad = z.id === zones.badZone, sel = z.id === selected
             trace(z.polygon); ctx.closePath()

@@ -18,6 +18,7 @@ Item {
     property var   mapView:  null        // {width, height, resolution, origin}
     property real  pxScale:  1
     property bool  selected: false
+    property string warn:    ""         // e.g. "too narrow here"
     signal clicked()
 
     readonly property real _r: ScreenTools.defaultFontPixelHeight * 0.45
@@ -46,7 +47,7 @@ Item {
     Rectangle {
         width: _m._r * 2; height: width; radius: width / 2
         x: -_m._r; y: -_m._r
-        color: _m.selected ? "#FFB020" : "#2ECC71"
+        color: _m.warn.length ? "#FF4040" : _m.selected ? "#FFB020" : "#2ECC71"
         border.color: "#0B0F16"; border.width: 2
         MouseArea {
             anchors.fill: parent
@@ -63,8 +64,8 @@ Item {
         QGCLabel {
             id: lbl
             anchors.centerIn: parent
-            text: _m.place ? _m.place.name : ""
-            color: _m.selected ? "#FFD060" : "#E6EEF8"
+            text: !_m.place ? "" : _m.warn.length ? "⚠ " + _m.place.name + " · " + _m.warn : _m.place.name
+            color: _m.warn.length ? "#FF9090" : _m.selected ? "#FFD060" : "#E6EEF8"
             font.pointSize: ScreenTools.smallFontPointSize
             font.bold: _m.selected
         }

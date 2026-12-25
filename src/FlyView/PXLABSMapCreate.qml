@@ -56,7 +56,7 @@ Item {
     readonly property bool   pictureOpen: recorder !== null && recorder.mapView !== null && mapName.length > 0 && sha.length > 0 &&
                                           recorder.mapView.name === mapName && recorder.mapView.sha256 === sha
     // Accept is for the picture AND the blocked areas on the screen: both read from the rover, nothing unsaved.
-    readonly property bool   zonesShown: zones === null || (zones.mapName === mapName && zones.mapSha === sha && zones.loaded && !zones.dirty && zones.draft === null && !zones.shaMismatch)
+    readonly property bool   zonesShown: zones === null || (zones.mapName === mapName && zones.mapSha === sha && zones.loaded && !zones.dirty && zones.draft === null && !zones.shaMismatch && zones.zonesId.length > 0)
     readonly property bool   canAccept:  canCommand && !running && stage === "ready" && pictureOpen && zonesShown
     readonly property bool   _needZones: wanted && stage === "ready" && pictureOpen && zones !== null && zones.mapName === mapName && !zones.loaded && !zones.loading
     on_NeedZonesChanged: if (_needZones) Qt.callLater(function() { if (_mc && _mc._needZones) _mc.zones.reload() })
@@ -122,7 +122,7 @@ Item {
         case "needs_test_drive": return qsTr("The rover software still asks for a test drive before Accept.")
         case "testing":          return qsTr("Checking the test drive%1").arg(pc)
         case "ready":            return qsTr("Look at the map, then accept it.")
-        case "accepted":         return qsTr("✓ Accepted: the rover uses this map.")
+        case "accepted":         return qsTr("✓ Accepted.")
         case "stopped":          return qsTr("Stopped. The recording is kept.")
         case "failed":           return qsTr("✗ Not finished: %1").arg(reasonText(job.reason) || "?")
         case "":                 return qsTr("No new map in work.")
@@ -134,7 +134,7 @@ Item {
         if (step < 4 || !warning.length) return ""
         if (warning === "not_tested") return qsTr("Not tested. A test drive is optional.")
         if (warning === "weak_recognition") return weakSpots.length > 0
-            ? qsTr("⚠ In the test drives the rover often did not know its place at %1 spots (orange on the map).").arg(weakSpots.length)
+            ? qsTr("⚠ In the test drives the rover often did not know its place at %1 spots. To see them: tick Weak spots above the map.").arg(weakSpots.length)
             : qsTr("⚠ In the test drives the rover often did not know its place.")
         return qsTr("⚠ %1").arg(warning)
     }
@@ -201,12 +201,13 @@ Item {
     function accept() {
         if (!canAccept) return
         const what = { sha256: sha }
-        if (zones !== null && zones.zonesId.length) what.zones_id = zones.zonesId     // older rover software: not reported
+        if (zones !== null) what.zones_id = zones.zonesId
         _command(Pxlabs.companion.mapAccept(mapName, JSON.stringify(what)), qsTr("Accepting…"), qsTr("✓ Map accepted."))
     }
     function acceptHint() {
         if (stage !== "ready" || !pictureOpen || zonesShown) return ""
-        return zones.loading ? qsTr("Reading the blocked areas…") : zones.loaded ? qsTr("Save the blocked areas first (Blocked tab).")
+        return zones.loading ? qsTr("Reading the blocked areas…") : zones.loaded && !zones.zonesId.length && !zones.dirty ? qsTr("The rover did not name the saved areas: load them again (Blocked tab).")
+                             : zones.loaded ? qsTr("Save the blocked areas first (Blocked tab).")
                              : qsTr("Blocked areas not read yet: open the Blocked tab.")
     }
     function checkAgain() { if (canCheckAgain) _command(Pxlabs.companion.mapTest(brokenTest.bag, mapName), qsTr("Starting the check…"), qsTr("The rover checks the test drive.")) }
@@ -246,6 +247,9 @@ Item {
         interval: _mc.unsure || (_mc.running && _mc.wanted) ? 5000 : 15000
         repeat: true
         running: _mc.wanted || _mc.running || _mc.unsure
-        onTriggered: _mc.refresh()
+        onTriggered: {
+            if (_mc.known && Pxlabs.monoMs() - _mc._lastMs > 45000) _mc.stale = true     // also when a question hangs
+            _mc.refresh()
+        }
     }
 }

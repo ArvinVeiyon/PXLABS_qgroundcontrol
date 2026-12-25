@@ -31,12 +31,14 @@ Item {
 
     property var   recorder:  null         // PXLABSMappingRecorder (MainWindow)
     property var   live:      null         // PXLABSMapLive (MainWindow)
+    property var   zones:     null         // PXLABSZones (MainWindow): blocked areas, shown here, edited in Indoor
     property var   places:    null         // PXLABSPlaces (MainWindow): shown here, edited in Indoor
     property var   missions:  null         // PXLABSMissions (MainWindow): selected route shown here
     property var   nav:       null         // PXLABSNav (MainWindow): AutoNav controller
     property var   locator:   null         // PXLABSLocator (MainWindow): live position on / off
     property Item  mapItem:   null         // FlyViewMap, the area we cover
     property bool  pipMode:   false        // map shown small (picture-in-picture)
+    property rect  avoid: Qt.rect(0, 0, 0, 0)       // Camera View window, same coordinates
     property real  topInset:  0            // toolbar height when the map is full window
 
     // ---- map mode ----------------------------------------------------------
@@ -314,12 +316,21 @@ Item {
                 x: mapImg.x; y: mapImg.y; width: mapImg.width; height: mapImg.height
             }
 
+            PXLABSSafety { id: safety; mapView: _root._mapReady && _root._originOk ? _root._mv : null; zones: _root.zones; nav: _root.nav }
+
             // named places + selected mission route (read-only here; edit them in Indoor)
             Item {
                 x: savedMap.offX; y: savedMap.offY
                 visible: _root._mapReady && _root._originOk
                 width: _root._mv ? _root._mv.width * savedMap.zoom : 0
                 height: _root._mv ? _root._mv.height * savedMap.zoom : 0
+                PXLABSZoneCanvas {
+                    anchors.fill: parent
+                    visible: _root.zones !== null
+                    mapView: _root._mv
+                    zones: _root.zones
+                    pxScale: savedMap.zoom
+                }
                 PXLABSRouteCanvas {
                     anchors.fill: parent
                     mapView: _root._mv
@@ -333,6 +344,7 @@ Item {
                         place: modelData
                         mapView: _root._mv
                         pxScale: savedMap.zoom
+                        warn: { safety.ready; safety.pad; safety._polys; safety._gone; return safety.placeProblem(modelData.x, modelData.y) }
                     }
                 }
             }
@@ -388,6 +400,9 @@ Item {
             Canvas {
                 id: overlay
                 anchors.fill: parent
+                property var safe: null          // last result of the safety line
+                function look() { safe = _root._poseOnMap && _root._onMap.state === "matched" ? safety.check(_root._roverPose, _root.live.scanPoints()) : null }
+                Connections { target: safety; function onReadyChanged() { overlay.look(); overlay.requestPaint() } }
                 renderStrategy: Canvas.Threaded
                 Connections {
                     target: _root.live
@@ -398,6 +413,7 @@ Item {
                             savedMap.offX = savedMap.width  / 2 - savedMap.px(p.x) * savedMap.zoom
                             savedMap.offY = savedMap.height / 2 - savedMap.py(p.y) * savedMap.zoom
                         }
+                        overlay.look()
                         overlay.requestPaint()
                     }
                 }
@@ -418,11 +434,30 @@ Item {
                             ctx.fillRect(rx + q.e * k - d / 2, ry - q.n * k - d / 2, d, d)
                         }
                     }
+                    if (safe) {                                 // what is inside the line
+                        ctx.fillStyle = "#FF2020"
+                        const h = Math.max(4, k * mv.resolution)
+                        safe.hits.forEach(function(q) { ctx.fillRect(savedMap.offX + savedMap.px(q[0]) * z - h / 2, savedMap.offY + savedMap.py(q[1]) * z - h / 2, h, h) })
+                    }
                     ctx.save()
                     ctx.translate(rx, ry)
                     ctx.rotate(-p.yaw + Math.PI / 2)
-                    _root.live.drawRover(ctx, k, _root._onMap.state === "matched")   // true size; grey = estimated
+                    _root.live.drawRover(ctx, k, _root._onMap.state === "matched", safe !== null)   // true size; grey = estimated
+                    if (safe) safety.drawLine(ctx, k, safe)
                     ctx.restore()
+                }
+            }
+
+            Rectangle {                         // what the red side means and what to do
+                visible: safeText.text.length > 0 && !_root.pipMode
+                anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: ScreenTools.defaultFontPixelHeight * 2 }
+                width: safeText.implicitWidth + ScreenTools.defaultFontPixelWidth * 2; height: safeText.implicitHeight + ScreenTools.defaultFontPixelHeight * 0.5
+                z: 6; radius: 4; color: "#E0121A26"; border.color: "#FF4040"
+                QGCLabel {
+                    id: safeText
+                    anchors.centerIn: parent
+                    font.pointSize: ScreenTools.smallFontPointSize; color: "#FFB0B0"
+                    text: overlay.safe ? safety.hint(overlay.safe) : ""
                 }
             }
 
@@ -523,6 +558,13 @@ Item {
                 text: _root.locator ? _root.locator.buttonText : ""
                 onClicked: _root.locator.press()
             }
+            QGCButton {
+                visible: _root.indoorActive && _root.view === "map" && _root.locator !== null && _root.locator.offerUseMap
+                enabled: visible && _root.locator.canUseMap && !_root._recording
+                text: qsTr("Switch rover to this map")
+                onClicked: QGroundControl.showMessageDialog(_root, qsTr("Change the rover's map"), _root.locator.useMapQuestion,
+                                                            Dialog.Yes | Dialog.No, function() { _root.locator.useMap() })
+            }
             Repeater {                      // two saved maps fit this place: the operator picks
                 model: _root.indoorActive && _root.locator !== null && _root.locator.wanted ? _root.locator.choices : []
                 delegate: QGCButton { text: modelData; onClicked: _root.locator.choose(modelData) }
@@ -536,10 +578,26 @@ Item {
     Rectangle {
         id: goPanel
         visible: _root.indoorActive && !_root.pipMode && _root.view === "map" && _root._mapReady && _root.nav !== null
-        anchors.left: parent.left
-        anchors.verticalCenter: parent.verticalCenter
-        anchors.leftMargin: ScreenTools.defaultFontPixelWidth * 8
         width: ScreenTools.defaultFontPixelWidth * 38
+        // Movable by its title; the place and the small form are remembered. Always kept inside the window.
+        property real px: parseFloat(QGroundControl.loadGlobalSetting("pxlabs_autonav_x", "-1"))      // 0..1 of the free width
+        property real py: parseFloat(QGroundControl.loadGlobalSetting("pxlabs_autonav_y", "-1"))
+        property bool small: QGroundControl.loadGlobalSetting("pxlabs_autonav_small", "0") === "1"
+        readonly property real freeW: Math.max(1, _root.width - width)
+        readonly property real freeH: Math.max(1, _root.height - height)
+        x: spot.x
+        y: spot.y
+        // The chosen place, but never under the Camera View window: below it, else above it, else beside it.
+        readonly property point spot: {
+            const X = px >= 0 && px <= 1 ? px * freeW : Math.min(freeW, ScreenTools.defaultFontPixelWidth * 8)
+            const Y = py >= 0 && py <= 1 ? py * freeH : freeH / 2
+            const a = _root.avoid, g = ScreenTools.defaultFontPixelHeight * 0.4
+            if (a.width <= 0 || X >= a.x + a.width || X + width <= a.x || Y >= a.y + a.height || Y + height <= a.y) return Qt.point(X, Y)
+            if (a.y + a.height + g <= freeH) return Qt.point(X, a.y + a.height + g)
+            if (a.y - g - height >= _root.topInset) return Qt.point(X, a.y - g - height)
+            if (a.x + a.width + g <= freeW) return Qt.point(a.x + a.width + g, Y)
+            return a.x - g - width >= 0 ? Qt.point(a.x - g - width, Y) : Qt.point(X, Y)
+        }
         height: goCol.implicitHeight + ScreenTools.defaultFontPixelHeight * 0.8
         radius: ScreenTools.defaultFontPixelHeight * 0.3
         color: Qt.rgba(0.07, 0.10, 0.15, 0.92)
@@ -549,6 +607,17 @@ Item {
         readonly property var  nv: _root.nav
         readonly property var  sendWhy:  nv ? nv.sendBlockers(_root._curKey, _root.navTab) : []
         readonly property var  startWhy: nv ? nv.startBlockers() : []
+        readonly property bool wrongMap: nv !== null && nv.fresh && typeof nv.status.map === "string" && nv.status.map.length > 0 &&
+                                         _root._mv !== null && nv.status.map !== _root._mv.name
+        readonly property bool work: !small && !wrongMap         // goal, preview, send, start
+        // The one thing to do next first; the full list only when nothing bigger is in the way.
+        readonly property string whyText: wrongMap && _root.locator && _root.locator.searchesOther && !_root.locator.otherMap
+              ? qsTr("The rover is still looking for its place, on the map %1. To use %2, press \"Switch rover to this map\" above the map.").arg(_root.locator.roverMap).arg(_root._mv.name)
+              : wrongMap && _root.locator && _root.locator.otherMap
+              ? qsTr("You see the map %1, but the rover is on %2. Choose one of the two buttons above the map.").arg(_root._mv.name).arg(nv.status.map)
+              : wrongMap ? qsTr("You see the map %1, but the rover is on %2.").arg(_root._mv.name).arg(nv.status.map)
+              : nv && nv.fresh && nv.status.setup_problem === "display_only" ? qsTr("Self-driving is locked on the rover until the stop test has passed. You see only the position.")
+              : qsTr("Start not available:") + "\n• " + startWhy.join("\n• ")
         readonly property bool sentThis: nv !== null && nv.sentKey === _root._curKey && _root._curKey !== "" && nv.planLoaded
 
         ColumnLayout {
@@ -558,12 +627,36 @@ Item {
 
             RowLayout {
                 Layout.fillWidth: true
-                QGCLabel { text: qsTr("AutoNav"); font.bold: true; Layout.fillWidth: true }
+                QGCLabel {
+                    text: "⠿ " + qsTr("AutoNav"); font.bold: true; Layout.fillWidth: true
+                    MouseArea {                     // drag the title = move the window
+                        anchors { fill: parent; margins: -ScreenTools.defaultFontPixelHeight * 0.5 }
+                        cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                        property point from
+                        onPressed: (m) => { from = Qt.point(m.x, m.y) }
+                        onPositionChanged: (m) => {
+                            if (!pressed) return
+                            const p = mapToItem(_root, m.x - from.x, m.y - from.y), o = mapToItem(goPanel, 0, 0)
+                            goPanel.px = Math.max(0, Math.min(1, (p.x - o.x) / goPanel.freeW))
+                            goPanel.py = Math.max(0, Math.min(1, (p.y - o.y) / goPanel.freeH))
+                        }
+                        onReleased: {
+                            QGroundControl.saveGlobalSetting("pxlabs_autonav_x", goPanel.px.toFixed(4))
+                            QGroundControl.saveGlobalSetting("pxlabs_autonav_y", goPanel.py.toFixed(4))
+                        }
+                    }
+                }
                 QGCButton {
+                    text: goPanel.small ? qsTr("Open") : "–"
+                    onClicked: { goPanel.small = !goPanel.small; QGroundControl.saveGlobalSetting("pxlabs_autonav_small", goPanel.small ? "1" : "0") }
+                }
+                QGCButton {
+                    visible: !goPanel.small
                     text: qsTr("Go here"); checkable: true; checked: _root.navTab === "goto"
                     onClicked: _root.navTab = "goto"
                 }
                 QGCButton {
+                    visible: !goPanel.small
                     text: qsTr("Mission"); checkable: true; checked: _root.navTab === "mission"
                     onClicked: _root.navTab = "mission"
                 }
@@ -572,6 +665,7 @@ Item {
             // Where the mission drives: the operator's choice (Vinoth 2026-12-25), never automatic and
             // independent of the map DISPLAY button. Outdoor stays off until the companion supports it.
             RowLayout {
+                visible: !goPanel.small
                 Layout.fillWidth: true
                 QGCLabel { text: qsTr("Drive:"); font.pointSize: ScreenTools.smallFontPointSize; color: "#C0C8D8" }
                 QGCButton { text: qsTr("Indoor (saved map)"); checkable: true; checked: true; onClicked: checked = true }
@@ -594,18 +688,20 @@ Item {
 
             // ---- Go here
             QGCLabel {
-                visible: _root.navTab === "goto"
+                visible: goPanel.work && _root.navTab === "goto"
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 font.pointSize: ScreenTools.smallFontPointSize
                 color: "#C0C8D8"
                 text: _root.goal === null ? qsTr("Click the map, or pick a place:")
                     : (_root.goal.name.length ? _root.goal.name + " · " : "")
-                      + qsTr("x %1  y %2 m").arg(_root.goal.x.toFixed(2)).arg(_root.goal.y.toFixed(2))
+                      + qsTr("x %1  y %2 m").arg(_root.goal.x.toFixed(2)).arg(_root.goal.y.toFixed(2)) + (warn.length ? "\n⚠ " + warn : "")
+                readonly property string warn: { safety.ready; safety.pad; safety._polys; safety._gone
+                                                 return _root.goal ? safety.placeProblem(_root.goal.x, _root.goal.y) : "" }
             }
             QGCComboBox {
                 id: goPlace
-                visible: _root.navTab === "goto"
+                visible: goPanel.work && _root.navTab === "goto"
                 Layout.fillWidth: true
                 readonly property var list: _root.places && _root._mv && _root.places.mapName === _root._mv.name ? _root.places.places : []
                 model: [qsTr("Pick a place…")].concat(list.map(function(p) { return p.name }))
@@ -614,7 +710,7 @@ Item {
 
             // ---- Mission
             QGCComboBox {
-                visible: _root.navTab === "mission"
+                visible: goPanel.work && _root.navTab === "mission"
                 Layout.fillWidth: true
                 readonly property var ms: _root.missions
                 model: ms && ms.missions.length ? ms.missions.map(function(m) { return m.name }) : [qsTr("No missions: make one in Indoor → Mission")]
@@ -622,7 +718,7 @@ Item {
                 onActivated: (i) => { if (ms && ms.missions.length) ms.current = ms.missions[i].id }
             }
             QGCLabel {
-                visible: _root.navTab === "mission" && _root._mission !== null
+                visible: goPanel.work && _root.navTab === "mission" && _root._mission !== null
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 font.pointSize: ScreenTools.smallFontPointSize
@@ -633,6 +729,7 @@ Item {
             }
 
             RowLayout {
+                visible: goPanel.work
                 Layout.fillWidth: true
                 QGCButton {
                     Layout.fillWidth: true
@@ -649,13 +746,14 @@ Item {
                 }
             }
             QGCButton {
+                visible: goPanel.work
                 Layout.fillWidth: true
                 text: goPanel.sentThis ? qsTr("✓ Sent: send again") : qsTr("Send to rover")
                 enabled: goPanel.sendWhy.length === 0
                 onClicked: _root.sendNow()
             }
             QGCLabel {
-                visible: goPanel.sendWhy.length > 0 && _root._curKey !== ""
+                visible: goPanel.work && goPanel.sendWhy.length > 0 && _root._curKey !== ""
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 font.pointSize: ScreenTools.smallFontPointSize
@@ -670,7 +768,7 @@ Item {
                 id: startSlide
                 Layout.fillWidth: true
                 Layout.preferredHeight: ScreenTools.defaultFontPixelHeight * 2.4
-                visible: goPanel.startWhy.length === 0
+                visible: goPanel.work && goPanel.startWhy.length === 0
                 radius: height / 2
                 color: "#163024"
                 border.color: "#2E9E5B"
@@ -720,7 +818,7 @@ Item {
                 }
             }
             QGCLabel {
-                visible: goPanel.startWhy.length === 0 && _root._curKey !== "" &&
+                visible: goPanel.work && goPanel.startWhy.length === 0 && _root._curKey !== "" &&
                          (goPanel.nv.sentKey !== _root._curKey || startSlide.guard === null || goPanel.nv.sentPlanId !== startSlide.guard.plan_id)
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
@@ -730,12 +828,12 @@ Item {
                       .arg(goPanel.nv.roverPlanName.length ? goPanel.nv.roverPlanName : qsTr("unnamed"))
             }
             QGCLabel {
-                visible: goPanel.startWhy.length > 0
+                visible: !goPanel.small && goPanel.startWhy.length > 0
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 font.pointSize: ScreenTools.smallFontPointSize
                 color: "#FFC060"
-                text: qsTr("Start not available:") + "\n• " + goPanel.startWhy.join("\n• ")
+                text: goPanel.whyText
             }
 
             RowLayout {
@@ -770,12 +868,12 @@ Item {
                 text: goPanel.nv.feedback
             }
             QGCLabel {
+                visible: !goPanel.small
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 font.pointSize: ScreenTools.smallFontPointSize
                 color: "#8090A8"
-                text: qsTr("STOP keeps the plan · Cancel drops it · RC mode switch and kill switch always stop. " +
-                           "The AutoNav stop test (manual §2.5) must pass before the first armed drive.")
+                text: qsTr("Stop by hand: RC kill switch, or RC to MANUAL with the sticks in the middle. Hold does NOT stop the rover without GPS.")
             }
         }
     }
@@ -802,7 +900,9 @@ Item {
                        .arg((_root.locator && _root.locator.wanted ? _root.locator.statusText(_root._onMap) : "")
                             || _root._onMap.problem || qsTr("no position")))
                 + (_root.cleanMap && flyClean.ready ? qsTr(" · Clean = filtered, obstacles may be hidden") : "")
-        text: _base + (_root.view === "map" && _root._mv && _root.missions && _root.missions.currentMission
+        text: (_root.view === "map" && _root._mv && _root.zones && _root.zones.notShown
+               ? (_root.zones.loading ? qsTr("Reading the blocked areas… · ") : qsTr("⚠ BLOCKED AREAS NOT SHOWN: not read yet · ")) : "")
+              + _base + (_root.view === "map" && _root._mv && _root.missions && _root.missions.currentMission
                        ? qsTr(" · Route %1 (straight lines = order only)").arg(_root.missions.currentMission.name) : "")
     }
 }

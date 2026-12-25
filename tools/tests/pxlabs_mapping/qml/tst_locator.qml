@@ -107,11 +107,45 @@ TestCase {
     function test_other_map_is_opened() {
         open(on("m2"))
         verify(loc.otherMap)
-        verify(loc.buttonText.indexOf("m2") >= 0)
+        compare(loc.runningMap, "m2"); verify(loc.buttonText.indexOf("rover") >= 0)
         loc.press()
         compare(openSpy.count, 1)
         compare(openSpy.signalArguments[0][0], "m2")
         compare(n("loc-start") + n("loc-stop"), 0)
+    }
+    function test_change_the_rover_to_the_open_map() {
+        open(on("m2")); const name = loc.mapName
+        verify(loc.canUseMap); verify(loc.useMapQuestion.indexOf("m2") >= 0 && loc.useMapQuestion.indexOf(name) >= 0)
+        loc.useMap(); compare(n("loc-start"), 1); compare(Pxlabs.last("loc-start").args[1], name); compare(openSpy.count, 0)
+        verify(!loc.canUseMap); loc.useMap(); compare(n("loc-start"), 1)          // one command only
+        Pxlabs.last("loc-start").ok('{"ok":true,"map":"' + name + '"}'); Pxlabs.last("loc-status").ok(on(name))
+        verify(!loc.otherMap); verify(!loc.canUseMap); compare(loc.runningMap, name)
+    }
+    function test_change_the_map_while_the_rover_still_searches() {              // seen 2026-12-25 21:41 after a power-on
+        open(on(null)); phase("searching", { trying: "m2" })
+        verify(!loc.otherMap); verify(loc.offerUseMap); verify(loc.canUseMap); compare(loc.roverMap, "m2")
+        verify(loc.useMapQuestion.indexOf("m2") >= 0)
+        loc.useMap(); compare(Pxlabs.last("loc-start").args[1], "m1"); verify(!loc.canUseMap)
+        Pxlabs.last("loc-start").ok(on("m1")); Pxlabs.last("loc-status").ok(on(null))
+        phase("searching", { trying: "m1" }); verify(!loc.offerUseMap)
+    }
+    function test_place_not_recognised_is_said() {
+        open(on(null)); phase("searching", { trying: "m2", startFrom: "" })
+        loc.startPlacing(); loc.placePress(1, 1, 0.1); loc.placeDrag(2, 1, 0.1); loc.sendPlace()
+        Pxlabs.last("loc-here").ok('{"ok":true}'); Pxlabs.last("loc-status").ok(on(null))
+        phase("searching", { trying: "m2", startFrom: "" })                      // old line: not started yet
+        verify(loc.statusText(null).indexOf("not recognise") < 0)
+        phase("not_running", { reason: "busy", startFrom: "operator" })
+        phase("searching", { trying: "m1", startFrom: "operator" }); verify(loc.statusText(null).indexOf("not recognise") < 0)
+        phase("waiting_sensors", { trying: "m1", waitingFor: ["lidar"], startFrom: "operator" })
+        phase("searching", { trying: "m1", startFrom: "operator" })
+        phase("searching", { trying: "m2", startFrom: "" }); verify(loc.statusText(null).indexOf("not recognise") >= 0, loc.statusText(null))
+        phase("valid", { map: "m1" }); verify(loc.statusText(null).indexOf("not recognise") < 0)
+    }
+    function test_place_recognised_says_nothing() {
+        open(on(null)); phase("searching", { trying: "m1", startFrom: "operator" })
+        phase("valid", { map: "m1", startFrom: "operator" }); phase("searching", { trying: "m2", startFrom: "" })
+        verify(loc.statusText(null).indexOf("not recognise") < 0)
     }
     function test_phase_lines_for_the_operator() {
         open(offLine)

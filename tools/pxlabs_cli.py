@@ -1437,10 +1437,11 @@ def companion_actions(args, cfg):
                 print("ERROR: input must be one JSON object on stdin", file=sys.stderr)
                 return 2
             if action == "map-zones-put":
-                if (not isinstance(doc, dict) or set(doc) != {"sha256", "zones", "no_glass"} or
+                if (not isinstance(doc, dict) or set(doc) - {"cleared"} != {"sha256", "zones", "no_glass"} or
+                        not isinstance(doc.get("cleared", []), list) or
                         not isinstance(doc["zones"], list) or not isinstance(doc["no_glass"], bool) or
                         not re.fullmatch(r"[0-9a-f]{64}", str(doc["sha256"])) or not (doc["zones"] or doc["no_glass"])):
-                    print("ERROR: zones JSON must be {\"sha256\", \"zones\": [...], \"no_glass\"}; no zones needs no_glass", file=sys.stderr)
+                    print("ERROR: zones JSON must be {\"sha256\", \"zones\": [...], \"no_glass\", optional \"cleared\": [...]}; no zones needs no_glass", file=sys.stderr)
                     return 2
             elif not isinstance(doc, dict) or doc.get("map") != name or not isinstance(doc.get("places"), list):
                 print("ERROR: places JSON must be {\"map\": <name>, \"places\": [...]} for this map", file=sys.stderr)
@@ -1465,7 +1466,7 @@ def companion_actions(args, cfg):
                 doc = None
             if not (isinstance(doc, dict) and set(doc) in ({"sha256"}, {"sha256", "zones_id"}) and isinstance(doc["sha256"], str) and
                     re.fullmatch(r"[0-9a-f]{64}", doc["sha256"]) and
-                    re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}", str(doc.get("zones_id", "x")))):
+                    isinstance(doc.get("zones_id", "x"), str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}", doc.get("zones_id", "x"))):
                 print("ERROR: map-accept input must be {\"sha256\": hex, \"zones_id\": id (optional)}", file=sys.stderr)
                 return 2
             data = json.dumps(doc, separators=(",", ":")).encode("utf-8")

@@ -142,4 +142,82 @@ TestCase {
         tryVerify(function() { return !zn.loading }, 1000)
         verify(!zn.loaded)
     }
+
+    // ---- obstacle removed
+    readonly property var spot: [[2, 2], [2.5, 2], [2.5, 2.5], [2, 2.5]]
+    function drawGone(pts) { zn.startCleared(); pts.forEach(function(p) { zn.addPoint(p[0], p[1]) }); return zn.finishDraft() }
+    function test_removed_obstacle_only_when_the_rover_knows_it() {
+        load(); zn.startCleared(); compare(zn.draft, null); draw(sq); zn.save(); verify(sent().cleared === undefined)
+    }
+    function test_removed_obstacle_is_saved_apart_from_blocked() {
+        load({ cleared: [], zones: [{ id: "a", name: "Glass", polygon: sq }] })
+        const id = drawGone(spot); verify(id.length > 0); compare(zn.zones.length, 1); verify(zn.dirty)
+        zn.save(); compare(sent().cleared, [{ id: id, name: "Removed 1", polygon: spot }]); compare(sent().zones.length, 1)
+        Pxlabs.last("zones-put").ok('{"ok":true,"map":"m1","sha256":"aa"}'); verify(zn.feedback.indexOf("accepted again") >= 0)
+        zn.rename(id, "Box"); compare(zn.cleared[0].name, "Box"); compare(zn.zones[0].name, "Glass")
+        zn.remove(id); compare(zn.cleared.length, 0); compare(zn.zones.length, 1); zn.save(); compare(sent().cleared, [])
+    }
+    function test_removed_obstacle_limits() {
+        load({ cleared: [], no_glass: true }); compare(drawGone([[0, 0], [2, 0], [2, 2], [0, 2]]), ""); compare(zn.draft.length, 4); zn.cancelDraft()
+        for (let i = 0; i < 10; ++i) verify(drawGone(spot).length > 0)
+        zn.startCleared(); compare(zn.draft, null); verify(zn.feedbackError)
+        verify(draw(sq).length > 0); compare(zn.zones.length, 1)            // a normal area after it is a blocked one
+    }
+    function test_bad_removed_list_is_read_only() {
+        load({ cleared: null }); verify(!zn.loaded)
+        load({ cleared: [{ id: "a", name: "x", polygon: [[0, 0], [3, 0], [3, 3]] }] }); verify(!zn.loaded)
+        load({ cleared: [{ id: "a", name: "x", polygon: spot }], zones: [{ id: "a", name: "y", polygon: sq }] }); verify(!zn.loaded)
+    }
+    function test_removed_obstacle_survives_a_crash() {
+        zn.destroy(); store = {}; zn = again()
+        load({ cleared: [] }); drawGone(spot); zn.startCleared(); zn.addPoint(3, 3); wait(500)
+        let b = again(); b.open("m1", "aa"); b.reload(); Pxlabs.last("zones-get").ok(reply({ cleared: [] }))
+        verify(b.hasKept); b.restoreKept(); compare(b.cleared.length, 1); compare(b.zones.length, 0); compare(b.draftKind, "cleared"); compare(b.draft.length, 1); b.destroy()
+        b = again(); b.open("m1", "aa"); b.reload(); Pxlabs.last("zones-get").ok(reply())       // older rover software
+        b.restoreKept(); compare(b.cleared.length, 0); verify(b.hasKept && b.feedbackError && !b.dirty); b.destroy()
+    }
+
+    // ---- crash protection
+    property var store: ({})
+    function again(cfg) {                     // a new start of G-Control with the same settings file
+        const c = Qt.createComponent("PXLABSZones.qml")
+        return c.createObject(tc, { loadFn: function(k, d) { return tc.store[k] !== undefined ? tc.store[k] : d }, saveFn: function(k, v) { tc.store[k] = v } })
+    }
+    function test_crash_keeps_areas_and_unfinished_one() {
+        zn.destroy(); store = {}; zn = again()
+        load(); draw(sq); zn.startDraft(); zn.addPoint(3, 3); zn.addPoint(4, 3); wait(500)
+        const puts = Pxlabs.count("zones-put"), b = again()         // no closing, no destructor of the first one
+        b.open("m1", "aa"); b.reload(); Pxlabs.last("zones-get").ok(reply())
+        verify(b.hasKept); compare(b.zones.length, 0); verify(!b.hasUnsaved); compare(Pxlabs.count("zones-put"), puts)   // never sent alone
+        b.restoreKept(); compare(b.zones.length, 1); compare(b.draft.length, 2); verify(b.dirty)
+        b.cancelDraft(); b.save(); Pxlabs.last("zones-put").ok('{"ok":true,"map":"m1","sha256":"aa"}'); wait(500)
+        compare(store["pxlabs_unsaved_zones"], "{}"); b.destroy()
+    }
+    function test_save_that_arrived_is_not_offered_again() {
+        zn.destroy(); store = {}; zn = again()
+        load(); draw(sq); const list = zn.zones; wait(500)
+        const b = again(); b.open("m1", "aa"); b.reload(); Pxlabs.last("zones-get").ok(reply({ saved: true, zones: list })); verify(!b.hasKept); b.destroy()
+    }
+    function test_damaged_copy_is_ignored() {
+        zn.destroy(); store = { pxlabs_unsaved_zones: "{bad" }; zn = again(); compare(Object.keys(zn._kept).length, 0)
+        zn.destroy(); store = { pxlabs_unsaved_zones: JSON.stringify({ "m1|aa": { zones: [{ id: "a" }], dirty: true }, "m2|aa": null }) }; zn = again()
+        compare(Object.keys(zn._kept).length, 0)
+    }
+    function test_areas_are_read_by_themselves() {
+        zn.destroy(); zn = Qt.createComponent("PXLABSZones.qml").createObject(tc, { autoMs: 20 })
+        zn.open("m1", "aa"); verify(zn.notShown); const c = Pxlabs.count("zones-get")
+        tryVerify(function() { return Pxlabs.count("zones-get") === c + 1 }, 1000)
+        Pxlabs.last("zones-get").fail(4, ""); verify(zn.notShown)
+        tryVerify(function() { return Pxlabs.count("zones-get") === c + 2 }, 1000)       // asks again
+        Pxlabs.last("zones-get").ok(reply()); verify(!zn.notShown); wait(300); compare(Pxlabs.count("zones-get"), c + 2)
+    }
+    function test_two_unfinished_areas_are_both_kept() {
+        load(); zn.startDraft(); sq.forEach(function(p) { zn.addPoint(p[0], p[1]) }); zn.open("m2", "bb")
+        load(); zn.startDraft(); zn.addPoint(5, 5); zn.addPoint(6, 5); zn.open("m2", "bb")
+        load(); zn.restoreKept(); compare(zn.zones.length, 1); compare(zn.draft.length, 2)
+    }
+    function test_second_unsaved_set_does_not_replace_the_first() {
+        load(); draw(sq); zn.open("m2", "bb"); load(); draw([[2, 2], [3, 2], [3, 3]]); zn.open("m2", "bb"); load()
+        zn.restoreKept(); compare(zn.zones.length, 2)
+    }
 }

@@ -74,7 +74,7 @@ Item {
     // Not tied to "wanted": choosing another vehicle must not take the STOP away (Codex full review).
     readonly property bool motionUnknown: !fresh && (possibleMotion || outcomeUnknown)
     // The floating Fly View STOP: from Start dispatch through any uncertainty.
-    readonly property bool showStop: driving || possibleMotion || motionUnknown || stopping || starting || unresolvedStopSeq !== null
+    readonly property bool showStop: driving || possibleMotion || motionUnknown || stopping || starting || stopFailed || unresolvedStopSeq !== null
     property bool   stopFailed: false         // the last Stop / Cancel was not confirmed by the rover
     // stop_seq a Start carried whose outcome is UNKNOWN (-1 = none). Until the rover shows a later
     // stop, that Start may still arrive and drive: keep STOP up and say so.
@@ -216,7 +216,7 @@ Item {
         if (polledId < _lastPollId) return       // late answer, overtaken by a newer one
         // A status without an age, or with an old one, says nothing about now: it is neither acknowledged nor
         // does it renew the keep-alive (Codex full review).
-        if (o.ok === true && (typeof o.age_s !== "number" || !(o.age_s >= 0) || o.age_s * 1000 >= aliveMs)) return
+        if (o.ok === true && (typeof o.age_s !== "number" || !(o.age_s >= 0) || o.age_s * 1000 + age >= aliveMs)) return
         if (o.ok === true && typeof o.state === "string") { _lastPollId = polledId; if (typeof o.hb === "string" && polledId > _ackId) _ackId = polledId }
         // The rover's snapshot was already age_s old when it answered; an unknown age counts as its limit, 3 s.
         const snapMs = (typeof o.age_s === "number" && o.age_s >= 0 ? Math.min(o.age_s, 60) : 3) * 1000
@@ -230,9 +230,9 @@ Item {
             if (unresolvedStopSeq !== null && typeof o.stop_seq === "number" && o.stop_seq !== unresolvedStopSeq)
                 unresolvedStopSeq = null
             if (o.state !== "running" && o.state !== "waiting" && !_startReq && unresolvedStopSeq === null &&
-                    polledId > _motionClearAfterBeat && polledMs - snapMs > _motionClearAfterMs && age < staleMs)
+                    polledId > _motionClearAfterBeat && polledMs - snapMs > _motionClearAfterMs && age + snapMs < staleMs)
                 possibleMotion = false
-            if (o.state !== "running" && o.state !== "waiting") stopFailed = false
+            if (o.state !== "running" && o.state !== "waiting" && age + snapMs < staleMs) stopFailed = false
             status = o
             statusMs = polledMs - (typeof o.age_s === "number" ? snapMs : 0)
             managerError = ""
@@ -437,7 +437,7 @@ Item {
         if (!wanted) { r.push(qsTr("No ground rover connected")); return r }
         if (!fresh) { r.push(managerError.length ? qsTr("Rover nav: %1").arg(managerError) : qsTr("No nav status from the rover")); return r }
         if (unresolvedStopSeq !== null) { r.push(qsTr("Last Start outcome unknown: press STOP first (it settles the old Start)")); return r }
-        if (startGuard() === null) r.push(qsTr("Rover nav manager has no start guard (plan_id + stop_seq): update the companion"))
+        if (planLoaded && startGuard() === null) r.push(qsTr("Rover nav manager has no start guard (plan_id + stop_seq): update the companion"))
         if (typeof status.localised !== "boolean") r.push(qsTr("Rover does not report if its position is known: update the companion"))
         else if (!localised) r.push(qsTr("Rover position not found on this map yet: drive a little in Manual")
                                + (status.loc_reason ? " (" + reasonText(status.loc_reason) + ")" : ""))
@@ -525,12 +525,15 @@ Item {
         _stopReq = req
         stopFailed = false
         if (_startReq) outcomeUnknown = true      // a start was in flight: watch the status line
-        _say(keep ? qsTr("■ Stop sent…") : qsTr("Cancel sent…"), false)
+        _say(keep ? qsTr("■ Stopping…") : qsTr("Cancelling…"), false)
         req.succeeded.connect(function() {
             if (_nav._stopReq !== req) return              // superseded by a newer Stop / Cancel (R14-7)
             _nav._stopReq = null
             const o = _nav._reply(req.output)
             _nav._applyReplyStatus(o)
+            // Another vehicle is selected (no status stream): the rover's own confirmation settles it. Else the
+            // STOP button would stay over the drone for ever (Codex recheck).
+            if (!_nav.wanted && o && o.ok === true) { _nav.possibleMotion = false; _nav.unresolvedStopSeq = null; _nav.outcomeUnknown = false }
             if (keep) _nav._say(o && o.stopped === false ? qsTr("■ Nothing was running (%1).").arg(_nav.reasonText(o.reason || ""))
                                 : qsTr("■ Stopped. Plan kept: slide Start to continue."), false)
             else { _nav.sentKey = ""; _nav._say(qsTr("Cancelled: plan dropped."), false) }
@@ -541,7 +544,7 @@ Item {
             _nav.stopFailed = true
             _nav.outcomeUnknown = _nav._unknownIn(req.output)
             _nav._say((keep ? qsTr("✗ Stop NOT confirmed") : qsTr("✗ Cancel NOT confirmed")) +
-                      qsTr(": use the RC mode switch or the kill switch. (%1)").arg(err), true)
+                      qsTr(": RC to MANUAL with the sticks in the middle, or the RC kill switch. NOT Hold: it is refused without GPS. (%1)").arg(err), true)
         })
     }
 

@@ -91,12 +91,14 @@ Item {
                 recorder:       mainWindow.mappingRecorder
                 live:           mainWindow.mappingLive
                 places:         mainWindow.mappingPlaces
+                zones:          mainWindow.mappingZones
                 missions:       mainWindow.mappingMissions
                 nav:            mainWindow.autoNav
                 locator:        mainWindow.mappingLocator
                 mapItem:        mapControl
                 pipMode:        mapControl.pipState.state === mapControl.pipState.pipState   // detached window = full (R10B)
                 topInset:       pipMode ? 0 : toolbar.height
+                avoid:          customOverlay.visible ? customOverlay.cameraRect : Qt.rect(0, 0, 0, 0)
             }
         }
 

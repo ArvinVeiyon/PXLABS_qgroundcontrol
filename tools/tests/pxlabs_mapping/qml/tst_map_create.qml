@@ -133,7 +133,7 @@ TestCase {
     function test_accept_names_the_areas_on_the_screen() {
         rec.mapView = { name: "New", sha256: "aa" }; zn.loaded = false; zn.loading = false; zn.reads = 0; mc.zones = zn
         open(st("ready")); tryCompare(zn, "reads", 1); verify(!mc.canAccept); verify(mc.acceptHint().length > 0)
-        zn.loading = false; zn.loaded = true; zn.zonesId = "z1"; verify(mc.canAccept); compare(mc.acceptHint(), "")
+        zn.loading = false; zn.loaded = true; verify(!mc.canAccept); zn.zonesId = "z1"; verify(mc.canAccept); compare(mc.acceptHint(), "")
         zn.dirty = true; verify(!mc.canAccept); zn.dirty = false
         zn.mapSha = "bb"; verify(!mc.canAccept); zn.mapSha = "aa"
         mc.accept(); compare(JSON.parse(Pxlabs.last("accept").args[2]), { sha256: "aa", zones_id: "z1" })

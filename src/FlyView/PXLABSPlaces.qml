@@ -56,7 +56,42 @@ Item {
     // Edits not confirmed by the rover, kept per map across map switches (Codex R12B):
     // {mapName: {list, sha}}. Offered back with restoreUnsaved() when that map is open again.
     property var    _unsaved: ({})
-    readonly property bool hasUnsaved: dirty || Object.keys(_unsaved).length > 0
+    property bool   _keptNow: false          // kept in this session (asked about when G-Control closes)
+    readonly property bool hasUnsaved: dirty || (_keptNow && Object.keys(_unsaved).length > 0)
+    function _allUnsaved() {
+        if (!dirty || !loaded || !mapName.length) return _unsaved
+        const u = Object.assign({}, _unsaved); u[mapName] = { list: places, sha: storedSha }; return u
+    }
+    Component.onCompleted: {
+        if (loadFn === null) return
+        let o = null
+        _written = loadFn("pxlabs_unsaved_places", "{}")        // what the file holds now
+        try { o = JSON.parse(_written) } catch (e) { }
+        if (!o || typeof o !== "object" || Array.isArray(o)) return
+        const k = {}
+        Object.keys(o).slice(-20).forEach(function(name) {
+            const u = o[name]
+            if (u && Array.isArray(u.list) && u.list.length <= maxPlaces && u.list.every(validPlace))
+                k[name] = { list: u.list, sha: typeof u.sha === "string" ? u.sha : "" }
+        })
+        _unsaved = Object.assign(k, _unsaved)
+    }
+
+    // ---- copy on this PC (crash protection) ----------------------------------
+    // Edits the rover has not confirmed are written to the settings within half a second and offered again
+    // on the same map after a crash or restart. They are never sent by themselves.
+    property var    loadFn: null             // function(key, default) -> string
+    property var    saveFn: null             // function(key, value)
+    readonly property string _copy: JSON.stringify(_allUnsaved())
+    property string _written: "{}"
+    on_CopyChanged: writeCopy.restart()
+    function _writeCopy() {
+        writeCopy.stop()
+        if (saveFn === null || _copy === _written) return
+        saveFn("pxlabs_unsaved_places", _copy); _written = _copy
+    }
+    Timer { id: writeCopy; interval: 400; onTriggered: _pl._writeCopy() }
+    Component.onDestruction: _writeCopy()
     readonly property int unsavedCount: loaded && _unsaved[mapName] ? _unsaved[mapName].list.length : -1
     function _keepUnsaved(name, list, sha) { const u = Object.assign({}, _unsaved); u[name] = { list: list, sha: sha }; _unsaved = u }
     function _dropUnsaved(name) { if (!_unsaved[name]) return; const u = Object.assign({}, _unsaved); delete u[name]; _unsaved = u }
@@ -98,7 +133,7 @@ Item {
         if (name === mapName && loaded && (sha || "") === mapSha) return
         // A pending save of the previous map is NOT dropped: it carries its own name and
         // snapshot and is still sent (Codex R12-2). Unconfirmed edits are also kept (R12B).
-        if (dirty && loaded && mapName.length) _keepUnsaved(mapName, places, storedSha)
+        if (dirty && loaded && mapName.length) { _keepUnsaved(mapName, places, storedSha); _keptNow = true }
         _gen++
         mapName = name || ""
         mapSha = sha || ""
@@ -145,6 +180,9 @@ Item {
             _pl.dirty = false
             // Any bad or duplicate entry: show what is valid, but READ-ONLY (a save would delete the rest).
             _pl.writable = good.length === o.places.length && !dup
+            // The last save did arrive although its answer was lost: nothing to restore.
+            const flat = function(l) { return JSON.stringify(l.map(function(p) { return [p.id, p.name, p.x, p.y, typeof p.yaw === "number" ? p.yaw : null] }).sort()) }
+            if (_pl._unsaved[name] && flat(_pl._unsaved[name].list) === flat(_pl.places)) _pl._dropUnsaved(name)
             _pl._say(_pl.writable ? "" : qsTr("⚠ The rover's places file has invalid or duplicate entries: read-only. Fix it on the rover."),
                      !_pl.writable)
         })

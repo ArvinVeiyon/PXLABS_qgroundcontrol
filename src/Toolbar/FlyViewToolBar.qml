@@ -26,7 +26,23 @@ Item {
 
     QGCPalette { id: qgcPal }
 
+    // [PXLABS] A scrolled toolbar must not hide the arming state of a newly selected vehicle or a confirm slider.
+    Connections {
+        target: QGroundControl.multiVehicleManager
+        function onActiveVehicleChanged() { toolBarFlick.contentX = 0 }
+    }
+    Connections {
+        target: guidedActionConfirm
+        function onVisibleChanged() {
+            if (guidedActionConfirm.visible) Qt.callLater(function() {
+                toolBarFlick.contentX = Math.max(0, Math.min(toolBarFlick.contentWidth - toolBarFlick.width,
+                                                             centerPanel.x + centerPanel.width / 2 - toolBarFlick.width / 2))
+            })
+        }
+    }
+
     QGCFlickable {
+        id:                 toolBarFlick
         anchors.fill:       parent
         contentWidth:       toolBarLayout.width
         flickableDirection: Flickable.HorizontalFlick

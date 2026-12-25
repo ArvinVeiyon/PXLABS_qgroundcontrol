@@ -50,7 +50,8 @@ class Mapping(unittest.TestCase):
                 return run(["companion", "map-zones-put", "--name=house"])
         self.assertEqual(put(good), (0, ["/home/roz/bin/rover-map zones-put house"]))
         self.assertEqual(put({**good, "zones": [], "no_glass": True})[0], 0)
-        for bad in [{**good, "zones": []}, {**good, "sha256": "x"}, {**good, "no_glass": 1}, {"zones": []}, []]:
+        self.assertEqual(put({**good, "cleared": []})[0], 0)
+        for bad in [{**good, "cleared": None}, {**good, "other": 1}, {**good, "zones": []}, {**good, "sha256": "x"}, {**good, "no_glass": 1}, {"zones": []}, []]:
             self.assertEqual(put(bad), (2, []), bad)
         self.assertEqual(run(["companion", "map-zones-get", "--name=house"]), (0, ["/home/roz/bin/rover-map zones-get house"]))
 

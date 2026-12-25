@@ -349,7 +349,7 @@ ApplicationWindow {
         let accepted = false
         _reentrantCloseGuard = true
         _showMessageDialogWorker(mainWindow, qsTr("Unsaved indoor edits"),
-                          qsTr("Blocked areas or places are not saved on the rover. If you close you will lose them. Are you sure you want to close?"),
+                          qsTr("Blocked areas or places are not saved on the rover yet. They are kept on this PC and offered again when you open the same map. Close now?"),
                           Dialog.Yes | Dialog.No,
                           function() { accepted = true; _closeChecksToSkip |= _skipIndoorEditsCheckMask; performCloseChecks() },
                           function() { if (!accepted) _reentrantCloseGuard = false },
@@ -460,11 +460,15 @@ ApplicationWindow {
     property alias mappingPlaces: _mappingPlaces
     PXLABSPlaces {
         id: _mappingPlaces
+        loadFn: function(k, d) { return QGroundControl.loadGlobalSetting(k, d) }
+        saveFn: function(k, v) { QGroundControl.saveGlobalSetting(k, v) }
     }
     // PXLABS: blocked areas (glass, no-go) of the open saved map, stored on the rover
     property alias mappingZones: _mappingZones
     PXLABSZones {
         id: _mappingZones
+        loadFn: function(k, d) { return QGroundControl.loadGlobalSetting(k, d) }
+        saveFn: function(k, v) { QGroundControl.saveGlobalSetting(k, v) }
         readonly property var _mv: _mappingRecorder.mapView
         bounds: _mv ? { x0: _mv.origin[0], y0: _mv.origin[1], x1: _mv.origin[0] + _mv.width * _mv.resolution, y1: _mv.origin[1] + _mv.height * _mv.resolution } : null
     }

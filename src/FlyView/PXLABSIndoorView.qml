@@ -65,6 +65,7 @@ Rectangle {
         }
     }
     // Live view orientation: rover arrow always up (default) or fixed odom axes. Remembered.
+    property bool showWeak: QGroundControl.loadGlobalSetting("pxlabs_map_weak", "0") === "1"     // orange circles of the test drives
     property bool cleanMap: QGroundControl.loadGlobalSetting("pxlabs_map_clean", "1") !== "0"
     property bool headingUp: QGroundControl.loadGlobalSetting("pxlabs_indoor_heading_up", "1") !== "0"
 
@@ -116,6 +117,7 @@ Rectangle {
         return "#FFD080"
     }
 
+    property bool   _moreMaps: false          // Maps tab: build by hand, pass value, old maps
     property string _section: "mapping"     // mapping | maps | mission
     readonly property real _pad:    ScreenTools.defaultFontPixelWidth
     readonly property real _small:  ScreenTools.smallFontPointSize
@@ -151,6 +153,7 @@ Rectangle {
     }
     // With a stage only the stage counts: it goes back to "ready" when the areas change (companion 2026-12-25).
     function _accepted(m) { return m.stage ? m.stage === "accepted" : !!(m.reloc_check && m.reloc_check.operator_accepted_utc) }
+    function _onRover(name) { return _root.locator !== null && _root.locator.state_ === "running" && _root.locator.runningMap === name }
     function _mapState(m) {
         if (_accepted(m)) return qsTr("✓ accepted")
         if (m.stage === "ready") return qsTr("ready to accept")
@@ -356,7 +359,10 @@ Rectangle {
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
                                 font.pointSize: _small
-                                text: jobCard.mc ? jobCard.mc.stageText() : ""
+                                readonly property string onRover: jobCard.mc && jobCard.mc.stage === "accepted" && _root.locator && _root.locator.state_ === "running" ? _root.locator.runningMap : ""
+                                text: !jobCard.mc ? "" : jobCard.mc.stageText()
+                                      + (!onRover.length ? "" : onRover === jobCard.mc.mapName ? qsTr(" The rover uses this map.")
+                                         : qsTr(" The rover still uses %1: open this map and press \"Switch rover to this map\".").arg(onRover))
                                 color: jobCard.mc && jobCard.mc.stage === "failed" ? "#FF8080" : jobCard.mc && jobCard.mc.stage === "accepted" ? "#7CFFB0" : "#FFD080"
                             }
                             QGCLabel {
@@ -381,8 +387,7 @@ Rectangle {
                                     wrapMode: Text.WordWrap
                                     font.pointSize: _small
                                     text: (modelData.passed === true ? "✓ " : "✗ ") + qsTr("Test %1").arg(index + 1)
-                                          + (typeof modelData.accepted === "number" && typeof modelData.total === "number" ? " · " + modelData.accepted + "/" + modelData.total : "")
-                                          + (typeof modelData.start_yaw_diff_deg === "number" ? qsTr(" · started turned %1°").arg(Math.abs(Math.round(modelData.start_yaw_diff_deg))) : "")
+                                          + (typeof modelData.accepted === "number" && typeof modelData.total === "number" ? qsTr(" · place recognised %1 of %2 times").arg(modelData.accepted).arg(modelData.total) : "")
                                           + (modelData.passed !== true && modelData.reason ? " · " + jobCard.mc.reasonText(modelData.reason) : "")
                                     color: modelData.passed === true ? "#7CFFB0" : "#FF8080"
                                 }
@@ -466,22 +471,24 @@ Rectangle {
                         columns: 2
                         columnSpacing: _pad
                         rowSpacing: 2
-                        QGCLabel { text: qsTr("Elapsed"); font.pointSize: _small }
+                        readonly property bool rec: recorder.recState === "recording"
+                        QGCLabel { visible: parent.rec; text: qsTr("Elapsed"); font.pointSize: _small }
                         QGCLabel {
+                            visible: parent.rec
                             text: recorder.minutes >= 0 ? recorder.minutes.toFixed(1) + " min" : "—"
                             color: recorder.minutes >= recorder.warnMinutes ? "#FFC060" : "white"
                             font.pointSize: _small
                         }
-                        QGCLabel { text: qsTr("Size"); font.pointSize: _small }
-                        QGCLabel { text: recorder.sizeGb >= 0 ? recorder.sizeGb.toFixed(1) + " GB" : "—"; font.pointSize: _small }
+                        QGCLabel { visible: parent.rec; text: qsTr("Size"); font.pointSize: _small }
+                        QGCLabel { visible: parent.rec; text: recorder.sizeGb >= 0 ? recorder.sizeGb.toFixed(1) + " GB" : "—"; font.pointSize: _small }
                         QGCLabel { text: qsTr("Free on rover"); font.pointSize: _small }
                         QGCLabel {
                             text: recorder.freeGb >= 0 ? recorder.freeGb.toFixed(1) + " GB" : "—"
                             color: (recorder.freeGb >= 0 && recorder.freeGb < recorder.lowFreeGb) ? "#FF8080" : "white"
                             font.pointSize: _small
                         }
-                        QGCLabel { text: qsTr("Folder"); font.pointSize: _small }
-                        QGCLabel { text: recorder.dir || "—"; font.pointSize: _small; elide: Text.ElideLeft; Layout.fillWidth: true }
+                        QGCLabel { visible: parent.rec; text: qsTr("Folder"); font.pointSize: _small }
+                        QGCLabel { visible: parent.rec; text: recorder.dir || "—"; font.pointSize: _small; elide: Text.ElideLeft; Layout.fillWidth: true }
                     }
 
                     QGCLabel {
@@ -539,6 +546,7 @@ Rectangle {
 
                     // ---- Build a map from a recording (companion R3) ----
                     Rectangle {
+                        visible: _root._moreMaps || recorder.building || recorder.buildMaybe
                         Layout.fillWidth: true
                         implicitHeight: buildCol.implicitHeight + _pad
                         color: "#141C2A"
@@ -652,7 +660,20 @@ Rectangle {
                             onClicked: recorder.listMaps()
                         }
                     }
+                    QGCLabel {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        font.pointSize: _small
+                        color: "#8090A8"
+                        text: qsTr("View only shows a map to you. The rover stays on its own map until you press \"Switch rover to this map\".")
+                    }
                     QGCCheckBox {
+                        text: qsTr("More options (build from a recording, test value)")
+                        checked: _root._moreMaps
+                        onClicked: _root._moreMaps = checked
+                    }
+                    QGCCheckBox {
+                        visible: _root._moreMaps
                         text: qsTr("Show all maps (older experiments too)")
                         checked: recorder.mapsAll
                         onClicked: recorder.listMaps(checked)
@@ -660,7 +681,7 @@ Rectangle {
                     // Advanced: share of the pictures a test drive must match (kept on the rover; only a warning)
                     RowLayout {
                         Layout.fillWidth: true
-                        visible: _root.create !== null
+                        visible: _root.create !== null && _root._moreMaps
                         QGCLabel {
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
@@ -689,7 +710,11 @@ Rectangle {
                         text: _root.create ? _root.create.ruleText : ""
                     }
                     Repeater {
-                        model: recorder.maps.filter(function(m) { return recorder.mapsAll || m.nodes !== 0 })
+                        // Normally only maps that count: accepted or in work, the rover's one, the open one.
+                        model: recorder.maps.filter(function(m) {
+                            if (_root._moreMaps) return recorder.mapsAll || m.nodes !== 0
+                            return m.nodes !== 0 && (_root._accepted(m) || !!m.stage || _root._onRover(m.name) || (recorder.mapView !== null && recorder.mapView.name === m.name))
+                        })
                         delegate: Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: mapRow.implicitHeight + _pad
@@ -703,11 +728,20 @@ Rectangle {
                                     spacing: 0
                                     QGCLabel { text: modelData.name; font.bold: true; font.pointSize: _small; elide: Text.ElideRight; Layout.fillWidth: true }
                                     QGCLabel {
+                                        readonly property bool seen: recorder.mapView !== null && recorder.mapView.name === modelData.name
+                                        visible: text.length > 0
+                                        Layout.fillWidth: true
+                                        font.pointSize: _small; font.bold: true
+                                        color: _root._onRover(modelData.name) ? "#7CFFB0" : "#7FB8FF"
+                                        text: (_root._onRover(modelData.name) ? qsTr("● the rover is on this map") : "")
+                                              + (seen ? (_root._onRover(modelData.name) ? " · " : "") + qsTr("you see this map") : "")
+                                    }
+                                    QGCLabel {
                                         Layout.fillWidth: true
                                         elide: Text.ElideRight
                                         // The rover uses a map only after the operator's Accept; test results only inform.
-                                        text: (typeof modelData.size_mb === "number" ? modelData.size_mb.toFixed(0) + " MB · " : "")
-                                              + (typeof modelData.nodes === "number" ? (modelData.nodes === 0 ? qsTr("EMPTY · ") : modelData.nodes + qsTr(" nodes · ")) : "")
+                                        text: (!_root._moreMaps ? "" : typeof modelData.size_mb === "number" ? modelData.size_mb.toFixed(0) + " MB · " : "")
+                                              + (_root._moreMaps && typeof modelData.nodes === "number" ? (modelData.nodes === 0 ? qsTr("EMPTY · ") : modelData.nodes + qsTr(" nodes · ")) : "")
                                               + (modelData.modified_utc ? String(modelData.modified_utc).substring(0, 10) + " · " : "")
                                               + _root._mapState(modelData)
                                         color: modelData.nodes === 0 ? "#FF8080"
@@ -924,13 +958,22 @@ Rectangle {
                         text: qsTr("＋ Draw an area")
                         onClicked: { _root._placeMode = ""; zoneCol.zs.startDraft() }
                     }
+                    QGCButton {                       // only when the rover software knows it
+                        visible: !_root._drawing && zoneCol.zs !== null && zoneCol.zs.clearedSupported
+                        Layout.fillWidth: true
+                        enabled: zoneCol.edit
+                        text: qsTr("＋ Obstacle removed")
+                        onClicked: { _root._placeMode = ""; zoneCol.zs.startCleared() }
+                    }
                     QGCLabel {
                         visible: _root._drawing
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         font.pointSize: _small
                         color: "#FFB020"
-                        text: qsTr("Click the corners on the map, in order around the area. Then press Finish, or click the first corner again.")
+                        text: (zoneCol.zs && zoneCol.zs.draftKind === "cleared"
+                               ? qsTr("Only for an object you have SEEN is gone, never for a wall. Mark just the spot where it stood (at most 1 m²). ") : "")
+                              + qsTr("Click the corners on the map, in order around the area. Then press Finish, or click the first corner again.")
                     }
                     RowLayout {
                         visible: _root._drawing
@@ -945,7 +988,7 @@ Rectangle {
                         QGCButton { text: qsTr("Cancel"); onClicked: zoneCol.zs.cancelDraft() }
                     }
                     Repeater {
-                        model: zoneCol.zs ? zoneCol.zs.zones : []
+                        model: zoneCol.zs ? zoneCol.zs.all : []
                         delegate: Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: zoneRow.implicitHeight + _pad * 0.6
@@ -956,6 +999,7 @@ Rectangle {
                             RowLayout {
                                 id: zoneRow
                                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: _pad * 0.4 }
+                                Rectangle { width: _pad; height: _pad; radius: 2; color: modelData.kind === "cleared" ? "#50A8FF" : "#FF5050" }
                                 QGCTextField {
                                     Layout.fillWidth: true
                                     text: modelData.name
@@ -1036,6 +1080,14 @@ Rectangle {
                             color: "#FFC060"
                             text: qsTr("Run a mission from Fly View → Indoor map → AutoNav → Mission: Preview, Send (disarmed), then arm, AutoNav and slide Start. The AutoNav stop test must pass before the first armed drive.")
                         }
+                    }
+                    QGCLabel {
+                        Layout.fillWidth: true
+                        visible: recorder.mapView !== null && _root.places !== null && _root.places.loaded && _root.places.places.length === 0
+                        wrapMode: Text.WordWrap
+                        font.pointSize: _small
+                        color: "#FFC060"
+                        text: qsTr("This map has no places yet. Add them in the Places tab first.")
                     }
                     RowLayout {
                         Layout.fillWidth: true
@@ -1227,6 +1279,7 @@ Rectangle {
                             font.pointSize: _small
                         }
                     }
+                    PXLABSSafety { id: safety; mapView: _root._originOk && mapImg.status === Image.Ready ? recorder.mapView : null; zones: _root.zones; nav: _root.nav }
                     // Rover at true size, arrow = front. Only with a confirmed position on THIS map.
                     Canvas {
                         id: roverMark
@@ -1242,13 +1295,17 @@ Rectangle {
                         y: pose ? mv.height * _root._mapScale - (pose.y - mv.origin[1]) * perM - height / 2 : 0
                         onPoseChanged: requestPaint()
                         onPerMChanged: requestPaint()
+                        Connections { target: safety; function onReadyChanged() { roverMark.requestPaint() } }
+                        Connections { target: _root.live; function onUpdated() { if (roverMark.visible) roverMark.requestPaint() } }
                         onPaint: {
                             const ctx = getContext("2d")
                             ctx.reset()
                             if (!pose) return
                             ctx.translate(width / 2, height / 2)
                             ctx.rotate(-pose.yaw + Math.PI / 2)
-                            _root.live.drawRover(ctx, perM, onMap.state === "matched")   // grey = estimated
+                            const safe = onMap.state === "matched" ? safety.check(pose, _root.live.scanPoints()) : null
+                            _root.live.drawRover(ctx, perM, onMap.state === "matched", safe !== null)   // grey = estimated
+                            if (safe) safety.drawLine(ctx, perM, safe)
                         }
                     }
                     // Click on the map to add / move / set facing (only while a place mode is on)
@@ -1260,7 +1317,7 @@ Rectangle {
                     }
                     // Places where the rover often did not know the map (test drives): information only
                     Repeater {
-                        model: _root.create && _root.create.pictureOpen && _root._originOk ? _root.create.weakSpots : []
+                        model: _root.create && _root.create.pictureOpen && _root._originOk && _root.showWeak ? _root.create.weakSpots : []
                         delegate: Rectangle {
                             readonly property var  mv: recorder.mapView
                             readonly property real perM: mv ? _root._mapScale / mv.resolution : 0
@@ -1300,12 +1357,25 @@ Rectangle {
                             mapView: recorder.mapView
                             pxScale: _root._mapScale
                             selected: _root._selPlace === modelData.id
+                            warn: { safety.ready; safety.pad; safety._polys; safety._gone; return safety.placeProblem(modelData.x, modelData.y) }
                             onClicked: { _root._selPlace = modelData.id; _root._section = "places" }
                         }
                     }
                 }
             }
             // Position on the map not known: the live lidar cannot be placed on it, so it is shown beside it.
+            Rectangle {                         // what the orange circles are
+                visible: _root.showWeak && _root._originOk && _root.create !== null && _root.create.pictureOpen && _root.create.weakSpots.length > 0
+                anchors { left: parent.left; bottom: parent.bottom; margins: ScreenTools.defaultFontPixelWidth }
+                width: weakText.implicitWidth + _pad; height: weakText.implicitHeight + _pad * 0.5
+                z: 6; color: "#E0121A26"; radius: 4
+                QGCLabel {
+                    id: weakText
+                    anchors.centerIn: parent
+                    font.pointSize: _small; color: "#FFB020"
+                    text: qsTr("Orange circle = the rover often did not recognise this place in the test drives. Not an obstacle, nothing is blocked.")
+                }
+            }
             Rectangle {
                 visible: recorder.mapView && !roverMark.onMap.live && _root.live !== null && _root.live.fresh
                 anchors { right: parent.right; bottom: parent.bottom; margins: ScreenTools.defaultFontPixelWidth }
@@ -1393,8 +1463,26 @@ Rectangle {
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: _pad * 0.5 }
                 spacing: _pad * 0.5
                 QGCLabel {
-                    text: _root._canvasMode === "map" ? recorder.mapView.name
+                    text: _root._canvasMode === "map" ? qsTr("You see: %1").arg(recorder.mapView.name)
                           : _root._recordingNow ? qsTr("Live lidar (recording)") : qsTr("Live lidar (no map open)")
+                }
+                QGCLabel {
+                    readonly property string on: _root.locator && _root.locator.wanted && _root.locator.state_ === "running" ? _root.locator.runningMap : ""
+                    visible: _root._canvasMode === "map" && on.length > 0
+                    font.bold: true
+                    color: recorder.mapView && on === recorder.mapView.name ? "#7CFFB0" : "#FFB020"
+                    text: recorder.mapView && on === recorder.mapView.name ? qsTr("✓ rover is on this map") : qsTr("⚠ Rover is on: %1").arg(on)
+                }
+                QGCButton {
+                    visible: _root._section !== "maps"
+                    text: qsTr("Choose map…")
+                    onClicked: _root._section = "maps"
+                }
+                QGCCheckBox {
+                    visible: _root._canvasMode === "map" && _root.create !== null && _root.create.pictureOpen && _root.create.weakSpots.length > 0
+                    text: visible ? qsTr("Weak spots (%1)").arg(_root.create.weakSpots.length) : ""
+                    checked: _root.showWeak
+                    onClicked: { _root.showWeak = checked; QGroundControl.saveGlobalSetting("pxlabs_map_weak", checked ? "1" : "0") }
                 }
                 QGCCheckBox {
                     visible: _root._canvasMode === "map"
@@ -1425,6 +1513,13 @@ Rectangle {
                     text: _root.locator ? _root.locator.buttonText : ""
                     onClicked: _root.locator.press()
                 }
+                QGCButton {
+                    visible: _root.locator !== null && _root.locator.offerUseMap
+                    enabled: visible && _root.locator.canUseMap && recorder.recState !== "recording"
+                    text: qsTr("Switch rover to this map")
+                    onClicked: QGroundControl.showMessageDialog(_root, qsTr("Change the rover's map"), _root.locator.useMapQuestion,
+                                                                Dialog.Yes | Dialog.No, function() { _root.locator.useMap() })
+                }
                 Repeater {                      // two saved maps fit this place: the operator picks
                     model: _root.locator !== null && _root.locator.wanted ? _root.locator.choices : []
                     delegate: QGCButton { text: modelData; onClicked: _root.locator.choose(modelData) }
@@ -1440,6 +1535,7 @@ Rectangle {
                                                   .arg((recorder.mapView.height * recorder.mapView.resolution).toFixed(1)).arg(recorder.mapView.resolution)
                              + (!_root.cleanMap ? "" : indoorClean.fallback.length ? " · " + indoorClean.fallback
                                 : qsTr(" · Clean = filtered, obstacles may be hidden"))
+                             + (_root.zones && _root.zones.notShown ? (_root.zones.loading ? qsTr(" · reading the blocked areas…") : qsTr(" · ⚠ BLOCKED AREAS NOT SHOWN: not read yet")) : "")
                              + (roverMark.shown ? "" : qsTr(" · rover not shown: %1")
                                 .arg(roverMark.onMap.problem || qsTr("no position")))
                              + (roverMark.shown && roverMark.onMap.state === "estimated" ? qsTr(" · ⚠ position estimated from the wheels") : "")

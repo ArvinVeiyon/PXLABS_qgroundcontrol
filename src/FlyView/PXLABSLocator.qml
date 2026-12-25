@@ -91,7 +91,7 @@ Item {
             (state_ === "running" || (state_ === "unknown" && noAnswer) || (state_ === "off" && mapName.length > 0))
     readonly property string buttonText: state_ === "starting" ? qsTr("Position: starting…")
             : state_ === "stopping" ? qsTr("Position: stopping…")
-            : state_ === "running"  ? (otherMap ? qsTr("Open map %1").arg(runningMap) : qsTr("Stop position"))
+            : state_ === "running"  ? (otherMap ? qsTr("Show rover's map") : qsTr("Stop position"))
             : state_ === "off"      ? qsTr("Show position")
             : noAnswer              ? qsTr("Position: ask again") : qsTr("Position: checking…")
 
@@ -102,6 +102,15 @@ Item {
         else if (state_ === "running") _send("stop")
         else check()
     }
+
+    // The rover finds its place on another map than the open one: change the rover to the open map.
+    // Also while it still searches on another map (after every power-on): only then nothing said how to change it.
+    readonly property bool searchesOther: state_ === "running" && _unplaced && _ph.trying.length > 0 && _ph.trying !== mapName
+    readonly property bool offerUseMap: wanted && mapName.length > 0 && (otherMap || searchesOther)
+    readonly property string roverMap: runningMap.length ? runningMap : searchesOther ? _ph.trying : ""
+    readonly property bool canUseMap: offerUseMap && !busy && !_moving && mapName.length > 0
+    function useMap() { if (canUseMap) _send("start") }
+    readonly property string useMapQuestion: qsTr("The rover now uses the map %1.\n\nChange it to %2? The rover stands still and looks for its place on that map; this can take a minute.").arg(roverMap).arg(mapName)
 
     // Two maps fit: the operator picks one of those the rover named.
     function choose(name) { if (choices.indexOf(name) >= 0) _send("start", name) }
@@ -116,7 +125,19 @@ Item {
         runningMap = off ? "" : _ph.map
         state_ = off ? "off" : "running"
     }
-    on_PhChanged: { _openTries = 0; _fromLive() }
+    // A place given by the operator is tried for a short time; without a match the rover searches by itself again,
+    // maybe on another map. Say so: the operator must know that the place was not taken.
+    property string _placeTried: ""          // map on which the rover is trying the operator's place now
+    function _watchPlace() {
+        if (_ph === null) return
+        if (_unplaced && _ph.startFrom === "operator") { if (_ph.trying.length) _placeTried = _ph.trying }
+        else if (_placeTried.length && !busy && _unplaced) {
+            _say(qsTr("The rover did not recognise that place on %1 and searches by itself again. Set the place once more: the lidar points must lie on the walls.").arg(_placeTried), true)
+            _hereBad = true
+            _placeTried = ""
+        } else if (["valid", "estimated"].indexOf(_ph.phase) >= 0) _placeTried = ""
+    }
+    on_PhChanged: { _openTries = 0; _fromLive(); _watchPlace() }
     // No map open and the rover has confirmed one: open it. Repeated, because the recorder may not be
     // ready to fetch right after power-on; limited, so a failing fetch does not go on for ever.
     // Also for the rover's guess: the operator must see it to confirm it.
@@ -223,6 +244,7 @@ Item {
     function _send(what, name, pose) {
         const map = name || mapName
         _hereBad = false
+        _placeTried = ""
         state_ = what === "stop" ? "stopping" : "starting"
         noAnswer = false
         _tries = 0

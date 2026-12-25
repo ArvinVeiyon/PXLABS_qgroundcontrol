@@ -206,4 +206,23 @@ TestCase {
         verify(Math.abs(m.x - 1.0) < 1e-9 && Math.abs(m.y - 2.0) < 1e-9)
         compare(pl.toPixel(mv, -3.2, -4.1).py, 151)          // origin = bottom-left
     }
+
+    property var store: ({})
+    function again() {
+        const c = Qt.createComponent("PXLABSPlaces.qml")
+        return c.createObject(tc, { loadFn: function(k, d) { return tc.store[k] !== undefined ? tc.store[k] : d }, saveFn: function(k, v) { tc.store[k] = v } })
+    }
+    function test_crash_keeps_unsaved_places() {
+        pl.destroy(); store = {}; pl = again(); loaded()
+        pl.add("Door", 3, 3, null); wait(500)                 // the rover never answered, then the crash
+        const puts = Pxlabs.count("places-put"), b = again()
+        b.open("house_map_v5", "S1"); Pxlabs.last("places-get").ok(v5)
+        compare(b.unsavedCount, 2); compare(b.places.length, 1); verify(!b.hasUnsaved); compare(Pxlabs.count("places-put"), puts)
+        b.restoreUnsaved(); compare(b.places.length, 2); compare(Pxlabs.count("places-put"), puts + 1)
+        Pxlabs.last("places-put").ok('{"ok":true}'); wait(500); compare(store["pxlabs_unsaved_places"], "{}"); b.destroy()
+    }
+    function test_places_that_arrived_are_not_offered_again() {
+        pl.destroy(); store = { pxlabs_unsaved_places: '{"house_map_v5":{"sha":"S1","list":[{"id":"a","name":"Kitchen","x":1,"y":2,"yaw":null}]},"bad":{"list":[{"id":1}]}}' }
+        pl = again(); compare(Object.keys(pl._unsaved), ["house_map_v5"]); loaded(); compare(pl.unsavedCount, -1)
+    }
 }

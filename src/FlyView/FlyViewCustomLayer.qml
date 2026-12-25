@@ -21,6 +21,7 @@ import QGroundControl.PXLABS
 Item {
     id: _root
 
+    readonly property rect cameraRect: cameraPanel.visible ? Qt.rect(x + cameraPanel.x, y + cameraPanel.y, cameraPanel.width, cameraPanel.height) : Qt.rect(0, 0, 0, 0)
     property var parentToolInsets
     property var totalToolInsets:   _toolInsets
     property var mapControl

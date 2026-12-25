@@ -297,6 +297,7 @@ TestCase {
         connect("running", {}); verify(nav.showStop)
         nav.wanted = false; verify(nav.showStop); verify(nav.motionUnknown)
         nav.stop(); Pxlabs.last("nav-stop").fail(4, "OUTCOME UNKNOWN"); verify(nav.stopFailed); verify(nav.showStop)
+        nav.stop(); Pxlabs.last("nav-stop").ok('{"ok":true,"stopped":true}'); verify(!nav.showStop)      // the rover confirmed
     }
     function test_status_order_and_split_echo() {
         connect("loaded", {})
@@ -456,6 +457,7 @@ TestCase {
     function test_no_guard_no_start() {
         connect("waiting_start", { plan_loaded: true, stop_seq: undefined, plan: { kind: "goto", plan_id: "a" } })
         verify(nav.startBlockers().join(" ").indexOf("start guard") >= 0)
+        connect("idle", { plan_loaded: false, plan: null }); verify(nav.startBlockers().join(" ").indexOf("start guard") < 0)   // nothing loaded: only that is said
         connect("waiting_start", { plan_loaded: true, plan: { kind: "goto" } })     // no plan_id
         verify(nav.startGuard() === null)
     }

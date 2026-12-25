@@ -40,11 +40,11 @@ Item {
 
     // Draws the rover to scale on a canvas already translated to base_link and rotated so the
     // rover's front points to screen up. k = screen px per metre; ok = pose valid (colour).
-    function drawRover(ctx, k, ok) {
+    function drawRover(ctx, k, ok, noMargin) {        // noMargin: PXLABSSafety draws the line
         const f = footprint || defaultFootprint
         const L = -f.left * k, R = f.right * k, T = -f.front * k, B = f.rear * k
         const col = ok ? "#7CFFB0" : "#607080"
-        if (f.pad > 0) {                              // safety margin
+        if (f.pad > 0 && !noMargin) {                              // safety margin
             const p = f.pad * k
             ctx.strokeStyle = ok ? "rgba(124,255,176,0.45)" : "rgba(96,112,128,0.45)"
             ctx.lineWidth = 1
@@ -76,6 +76,10 @@ Item {
         if (robotFrame) return { e: -by, n: bx }
         const c = Math.cos(yaw), s = Math.sin(yaw)
         return { e: bx * c - by * s, n: bx * s + by * c }
+    }
+    // Fresh scan as points in the rover frame (u forward, v left), for the safety line.
+    function scanPoints() {
+        return fresh ? scan.map(function(b) { const q = project(b, 0, true); return { u: q.n, v: -q.e } }) : []
     }
     property real   rangeMax:  25
     property var    path:      []            // [{x, y}] odom positions, thinned
@@ -159,7 +163,8 @@ Item {
         const guess = g && typeof g === "object" && str(g.map).length && num(g.x) && num(g.y) && num(g.yaw)
                       ? { map: g.map, x: g.x, y: g.y, yaw: g.yaw } : null
         return { guess: guess, phase: o.phase, reason: str(o.reason), waitingFor: list(o.waiting_for), trying: str(o.trying),
-                 map: str(o.map), sha: str(o.sha256), fits: list(o.fits), auto: o.auto === true }
+                 map: str(o.map), sha: str(o.sha256), fits: list(o.fits), auto: o.auto === true,
+                 startFrom: str(o.start_from) }
     }
     property string error:     ""
     property int    lines:     0
