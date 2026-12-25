@@ -393,7 +393,8 @@ Item {
                 _nav.sentPlanId = typeof o.plan_id === "string" ? o.plan_id
                                 : o.status && o.status.plan && typeof o.status.plan.plan_id === "string" ? o.status.plan.plan_id : ""
                 _nav._applyReplyStatus(o)
-                _nav._say(qsTr("✓ Sent: %1. Arm in Manual, switch to AutoNav, then slide Start.").arg(label), false)
+                _nav._say((_nav.bridge !== null ? qsTr("✓ Sent: %1. Next: confirm that Terra is on the floor.")
+                                              : qsTr("✓ Sent: %1. Arm in Manual, switch to AutoNav, then slide Start.")).arg(label), false)
             } else {
                 _nav._say(qsTr("✗ Rover rejected the plan: %1").arg(o ? _nav.reasonText(o.reason || o.error || "") : qsTr("bad reply")), true)
             }
@@ -448,7 +449,10 @@ Item {
         if (status.setup_problem) r.push(qsTr("Rover not ready to drive: %1").arg(reasonText(status.setup_problem)))
         if (!planLoaded) r.push(qsTr("Nothing loaded: preview and Send a plan first"))
         const retarget = navState === "running" && plan !== null && plan.kind === "goto" && job !== null && job.kind === "goto" && newPlanOverJob
-        if (planLoaded && navState !== "waiting_start" && !retarget) {
+        // The arm / AutoNav hints come only after the bridge is ready: arming before it is refused or loses the position.
+        const bridgeOpen = bridge !== null && planLoaded && !bridgeReady && bridge.reason !== "gps_active"
+        if (bridgeOpen) r.push(bridgeText.length ? bridgeText : qsTr("The rover is not ready to arm yet"))
+        if (planLoaded && !bridgeOpen && navState !== "waiting_start" && !retarget) {
             if (navState === "waiting_position") r.push(qsTr("Rover position not good enough yet"))
             else if (navState === "loaded" || navState === "stopped") {
                 if (!armed) r.push(qsTr("Arm the rover (in Manual)"))
@@ -548,6 +552,55 @@ Item {
         })
     }
 
+    // ---- "Terra is on the floor" (position bridge, companion contract 2026-12-26) -------------------------
+    // Indoors PX4 needs the wheel speed for its position. With the wheels in the air that speed makes the motors
+    // swing, so the rover uses it only after the operator's word, given once for each loaded plan. null = old rover.
+    readonly property var  bridge: fresh && status.bridge && typeof status.bridge.state === "string" ? status.bridge : null
+    readonly property bool bridgeReady: bridge !== null && (bridge.state === "ready_to_arm" || bridge.state === "in_use")
+    readonly property bool bridgeFault: bridge !== null && !bridgeReady &&
+        ["px4_silent", "wheels_slip", "wheels_swing", "wheel_data_lost", "no_wheel_data", "bridge_not_running", "uncertainty_too_high"].indexOf(bridge.reason) >= 0
+    // Plan the word is needed for; "" = no question now.
+    readonly property string floorPlan: bridge !== null && bridge.needs_floor === true && !armed && !(status.px4 && status.px4.armed === true) &&
+                                        typeof bridge.plan_id === "string" ? bridge.plan_id : ""
+    property var _floorReq: null
+    readonly property bool confirmingFloor: _floorReq !== null
+    readonly property string bridgeText: {
+        if (bridge === null) return ""
+        const why = bridge.reason ? reasonText(bridge.reason) : ""
+        switch (bridge.state) {
+        case "ready_to_arm":  return qsTr("✓ Ready to arm: arm in Manual, then AutoNav, then slide Start")
+        case "in_use":        return qsTr("✓ Wheel speed in use for the position")
+        case "getting_ready": return qsTr("Getting ready: do not arm yet") + (why.length ? " (" + why + ")" : "")
+        }
+        if (bridge.needs_floor === true) return floorPlan.length ? qsTr("Before arming: is Terra on the floor?") : qsTr("Disarm first, then confirm that Terra is on the floor")
+        return bridgeFault ? "⚠ " + why : planLoaded && why.length ? qsTr("Not ready to arm: %1").arg(why) : ""
+    }
+    // planId = the plan on the screen when the question was opened. Sent once; the screen follows only the rover's own state.
+    function confirmFloor(planId) {
+        _clock()
+        if (_floorReq !== null || !planId || planId !== floorPlan) {
+            if (_floorReq === null) _say(qsTr("✗ The plan or the rover's state changed: nothing sent. Look again."), true)
+            return
+        }
+        const req = Pxlabs.companion.navFloor(JSON.stringify({ plan_id: planId, on_floor: true }))
+        _floorReq = req
+        _say(qsTr("Telling the rover that it is on the floor…"), false)
+        const end = function() { if (_nav._floorReq !== req) return false; _nav._floorReq = null; return true }
+        req.succeeded.connect(function() {
+            if (!end()) return
+            const o = _nav._reply(req.output)
+            if (o && o.ok === true) _nav._say(qsTr("The rover has it. Wait for \"Ready to arm\"."), false)
+            else _nav._say(qsTr("✗ Not confirmed: %1").arg(o ? _nav.reasonText(o.reason || o.error || "") : qsTr("bad reply")), true)
+        })
+        req.failed.connect(function(err) {
+            if (!end()) return
+            const o = _nav._reply(req.output)
+            _nav._say(o ? qsTr("✗ Not confirmed: %1").arg(_nav.reasonText(o.reason || o.error || ""))
+                        : qsTr("✗ No clear answer: NOT confirmed. Do not arm before \"Ready to arm\"."), true)
+        })
+        req.completeChanged.connect(function() { if (req.complete) Qt.callLater(function() { if (end()) _nav._say(qsTr("✗ Interrupted: NOT confirmed."), true) }) })
+    }
+
     // ---- text -----------------------------------------------------------------
     function stateText(s) {
         switch (s) {
@@ -566,6 +619,16 @@ Item {
     }
     function reasonText(r) {
         const t = {
+            // "on the floor" and the position bridge
+            floor_not_confirmed: qsTr("confirm first that Terra is on the floor"), confirm_floor: qsTr("confirm that Terra is on the floor"),
+            disarm_first: qsTr("disarm first"), unknown_space_open: qsTr("the planner does not close the unmapped floor: driving is refused, tell Terra's software side"),
+            position_not_valid: qsTr("the position on the map is not confirmed"), not_used: qsTr("not used for 10 minutes: confirm the floor again"),
+            waiting_for_px4: qsTr("waiting for PX4"), waiting_for_bridge: qsTr("waiting for the wheel speed"), moving: qsTr("the rover must stand still"),
+            no_wheel_data: qsTr("no wheel speed from the motors"), uncertainty_too_high: qsTr("PX4 is too unsure of its position: disarm and confirm the floor again"),
+            bridge_not_running: qsTr("the wheel speed program is not running on the rover"),
+            gps_active: qsTr("PX4 uses GPS: not needed"), gps_unknown: qsTr("the GPS state is not known"),
+            wheels_slip: qsTr("the wheels slipped: Terra was stopped"), wheels_swing: qsTr("the wheels swung to and fro: is Terra lifted?"),
+            wheel_data_lost: qsTr("the wheel speed was lost"), px4_silent: qsTr("PX4 did not answer: Terra was disarmed because of it"),
             guard_missing: qsTr("the rover did not get all Start checks: update G-Control"),
             no_link: qsTr("the link to the rover is not proven yet: wait 2 seconds, then slide again"),
             map_not_accepted: qsTr("this map is not accepted: Indoor → Mapping → Accept"),

@@ -324,6 +324,11 @@ public:
         return _bus->enqueue({_name, QStringLiteral("nav-start")}, PXLABSRequest::Interactive,
                              (guardJson.isEmpty() ? QStringLiteral("{}") : guardJson).toUtf8());
     }
+    // {"plan_id": str, "on_floor": true}: the operator says that the rover stands on its wheels, for exactly this plan.
+    Q_INVOKABLE PXLABSRequest* navFloor(const QString& json)
+    {
+        return _bus->enqueue({_name, QStringLiteral("nav-floor")}, PXLABSRequest::Interactive, json.toUtf8());
+    }
     Q_INVOKABLE PXLABSRequest* navStatus() { return _run({_name, QStringLiteral("nav-status")}); }
     // Stop / Cancel jump the queue; the bus also sends them at once in a separate
     // process when the queue is busy with something it must not kill (see PXLABSCommandBus).

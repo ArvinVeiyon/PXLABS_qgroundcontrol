@@ -323,6 +323,15 @@ class Nav(unittest.TestCase):
             rc, seen = self._call(["nav-start"], bad)
             self.assertEqual((rc, seen), (2, []), bad)
 
+    def test_floor_word_needs_plan_and_true(self):
+        import json
+        good = {"plan_id": "p-1", "on_floor": True}
+        rc, seen = self._call(["nav-floor"], json.dumps(good).encode())
+        self.assertEqual((rc, seen[0][0], json.loads(seen[0][1])), (0, "/home/roz/bin/rover-map nav-floor", good))
+        for bad in [b"", b"{}", b"[]", b'{"plan_id":"p-1"}'] + [json.dumps({**good, **x}).encode() for x in
+                    ({"on_floor": 1}, {"on_floor": False}, {"on_floor": "true"}, {"plan_id": ""}, {"plan_id": 5}, {"plan_id": "x" * 81}, {"y": 1})]:
+            self.assertEqual(self._call(["nav-floor"], bad), (2, []), bad)
+
     def test_map_create_and_accept(self):
         import json
         M = "/home/roz/bin/rover-map "

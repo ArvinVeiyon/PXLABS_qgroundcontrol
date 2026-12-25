@@ -48,6 +48,7 @@ QtObject {
         function locHere(map, x, y, yaw)     { const r = root._make("loc-here"); r.args = ["loc-here", map, x, y, yaw]; return r }
         function locStop()                   { return root._make("loc-stop") }
         function locStatus()                 { return root._make("loc-status", true) }
+        function navFloor(j)                 { const r = root._make("nav-floor"); r.args = ["nav-floor", j]; return r }
         function navStatus()                 { return root._make("nav-status") }
         function navStop()                   { return root._make("nav-stop") }
         function navCancel()                 { return root._make("nav-cancel") }

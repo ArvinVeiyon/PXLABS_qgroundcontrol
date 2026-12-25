@@ -47,14 +47,14 @@ bool navHalt(const QStringList& args)
 bool navSuperseded(const QStringList& args)
 {
     return args.value(0) == "companion" &&
-           QStringList{"nav-start", "nav-goto-load", "nav-mission-load", "nav-plan-preview"}.contains(args.value(1));
+           QStringList{"nav-start", "nav-floor", "nav-goto-load", "nav-mission-load", "nav-plan-preview"}.contains(args.value(1));
 }
 
 // The remote outcome of these is unknown if they time out or the reply is lost.
 bool navWrite(const QStringList& args)
 {
     return args.value(0) == "companion" &&
-           QStringList{"nav-start", "nav-stop", "nav-cancel", "nav-goto-load", "nav-mission-load"}.contains(args.value(1));
+           QStringList{"nav-start", "nav-floor", "nav-stop", "nav-cancel", "nav-goto-load", "nav-mission-load"}.contains(args.value(1));
 }
 
 bool mapStop(const QStringList& args)
@@ -85,7 +85,7 @@ int mapTimeoutS(const QStringList& args)
     if (a == "map-missions-put") return 30;
     if (a == "nav-plan-preview") return 50;
     if (a == "nav-goto-load" || a == "nav-mission-load") return 30;
-    if (a == "nav-start")        return 25;
+    if (a == "nav-start" || a == "nav-floor") return 25;
     if (a == "nav-status" || a == "nav-stop" || a == "nav-cancel") return 20;
     if (a == "map-loc-start")    return 195;  // companion: up to 60 s start, image copy, second start
     if (a == "map-loc-stop")     return 70;
@@ -120,7 +120,8 @@ Permission permission(const QStringList& args)
             // AutoNav: runs armed by design. The ROVER refuses nav-start unless PX4 is armed AND in
             // AutoNav AND its position is good; preview / loads never drive; stop / cancel only stop.
             "nav-plan-preview", "nav-goto-load", "nav-mission-load",
-            "nav-start", "nav-status", "nav-stop", "nav-cancel"}.contains(action)) ||
+            // nav-floor: the operator's word that the rover stands on its wheels; the rover refuses it while armed.
+            "nav-start", "nav-floor", "nav-status", "nav-stop", "nav-cancel"}.contains(action)) ||
         (group == "relay" && action == "wfb" &&
          QStringList{"refresh", "status", "logs", "view-config", "list-nics"}.contains(args.value(2)))) {
         return Permission::Allow;
@@ -261,14 +262,14 @@ PXLABSRequest* PXLABSCommandBus::enqueue(const QStringList& args, PXLABSRequest:
         });
         return req;
     }
-    // AutoNav Start must go out at once or not at all: the operator slid it for what is on the screen NOW.
-    if (args.value(0) == "companion" && args.value(1) == "nav-start" &&
+    // AutoNav Start (and the word "on the floor") must go out at once or not at all: the operator slid it for what is on the screen NOW.
+    if (args.value(0) == "companion" && (args.value(1) == "nav-start" || args.value(1) == "nav-floor") &&
         ((_current && !_suppressCurrentFailure && _current->priority() == PXLABSRequest::Interactive) ||
          std::any_of(_queue.cbegin(), _queue.cend(), [](const PXLABSRequest* item) { return item->priority() == PXLABSRequest::Interactive; }))) {
         req->_output = QStringLiteral("{\"ok\":false,\"error\":\"refused\",\"reason\":\"gcontrol_busy\"}");
         QTimer::singleShot(0, req, [req]() {
             req->_setComplete(true);
-            emit req->failed(QStringLiteral("Another command is running: Start was not sent."));
+            emit req->failed(QStringLiteral("Another command is running: nothing was sent."));
             QTimer::singleShot(kRequestLingerMs, req, [req]() { req->deleteLater(); });
         });
         return req;

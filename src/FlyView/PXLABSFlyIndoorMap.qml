@@ -761,6 +761,49 @@ Item {
                 text: qsTr("Send: ") + goPanel.sendWhy.join(" · ")
             }
 
+            // The operator's word "Terra is on the floor": once for each loaded plan, never remembered, own question.
+            QGCLabel {
+                visible: goPanel.nv !== null && goPanel.nv.bridgeText.length > 0 && (goPanel.work || goPanel.nv.bridgeFault)
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                font.pointSize: ScreenTools.smallFontPointSize
+                color: goPanel.nv && goPanel.nv.bridgeFault ? "#FF9090" : goPanel.nv && goPanel.nv.bridgeReady ? "#7CFFB0" : "#FFC060"
+                text: goPanel.nv ? goPanel.nv.bridgeText : ""
+            }
+            ColumnLayout {
+                id: floorAsk
+                Layout.fillWidth: true
+                visible: goPanel.work && plan.length > 0
+                readonly property string plan: goPanel.nv ? goPanel.nv.floorPlan : ""
+                property string asked: ""                    // plan on the screen when the question was opened
+                onPlanChanged: asked = ""
+                onVisibleChanged: asked = ""
+                QGCButton {
+                    visible: floorAsk.asked === ""
+                    Layout.fillWidth: true
+                    text: goPanel.nv && goPanel.nv.confirmingFloor ? qsTr("Asking the rover…") : qsTr("Terra is on the floor")
+                    enabled: goPanel.nv !== null && !goPanel.nv.confirmingFloor && !goPanel.nv.stopping
+                    onClicked: floorAsk.asked = floorAsk.plan
+                }
+                QGCLabel {
+                    visible: floorAsk.asked !== ""
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    color: "#FFC060"
+                    text: qsTr("All wheels on the ground? With a wheel in the air the motors can swing.")
+                }
+                RowLayout {
+                    visible: floorAsk.asked !== ""
+                    Layout.fillWidth: true
+                    QGCButton { Layout.fillWidth: true; text: qsTr("No"); onClicked: floorAsk.asked = "" }
+                    QGCButton {
+                        Layout.fillWidth: true
+                        text: qsTr("Yes, all on the ground")
+                        onClicked: { const p = floorAsk.asked; floorAsk.asked = ""; goPanel.nv.confirmFloor(p) }
+                    }
+                }
+            }
+
             // Start: the ONLY control that makes the rover drive. Slide the knob to the right end.
             // The rover plan + stop counter are captured when the slide BEGINS; if either changes
             // during the slide, it is cancelled and nothing is sent (Codex R14B-4).

@@ -105,10 +105,10 @@ MAP_DEADLINE_S.update({"map-missions-get": 20, "map-missions-put": 25})
 # AND in AutoNav AND the position is good. Loads / preview never drive. JSON on stdin.
 NAV_MAP_ACTIONS = {"nav-plan-preview": "plan-preview", "nav-goto-load": "goto-load",
                    "nav-mission-load": "mission-load"}            # take <map> + JSON on stdin
-NAV_ACTIONS = {"nav-start": "nav-start", "nav-status": "nav-status",
+NAV_ACTIONS = {"nav-start": "nav-start", "nav-floor": "nav-floor", "nav-status": "nav-status",
                "nav-stop": "nav-stop", "nav-cancel": "nav-cancel"}  # no arguments
 MAP_DEADLINE_S.update({"nav-plan-preview": 45, "nav-goto-load": 25, "nav-mission-load": 25,
-                       "nav-start": 20, "nav-status": 15, "nav-stop": 15, "nav-cancel": 15})
+                       "nav-start": 20, "nav-floor": 20, "nav-status": 15, "nav-stop": 15, "nav-cancel": 15})
 NAV_MAX_BYTES = 64 * 1024
 # Driving status: the rover's own nav-watch answers every beat from one process. A beat is "<id>:<ack>",
 # ack = id of the newest answer G-Control has received. The rover renews its keep-alive only if it sent
@@ -1391,6 +1391,18 @@ def companion_actions(args, cfg):
                 print("ERROR: nav-start input must be {\"plan_id\": str, \"stop_seq\": int, \"epoch\": int, \"sha256\": hex} (all required)", file=sys.stderr)
                 return 2
             data = json.dumps(guard, separators=(",", ":")).encode("utf-8")
+        if action == "nav-floor":
+            # The operator's word that the rover stands on its wheels, for exactly one loaded plan. Moves nothing.
+            raw = sys.stdin.buffer.read(1025)
+            try:
+                doc = json.loads(raw.decode("utf-8"))
+            except Exception:
+                doc = None
+            if (not isinstance(doc, dict) or len(raw) > 1024 or set(doc) != {"plan_id", "on_floor"} or doc["on_floor"] is not True or
+                    not isinstance(doc["plan_id"], str) or not 0 < len(doc["plan_id"]) <= 80):
+                print("ERROR: nav-floor input must be {\"plan_id\": str, \"on_floor\": true}", file=sys.stderr)
+                return 2
+            data = json.dumps(doc, separators=(",", ":")).encode("utf-8")
         if action in NAV_MAP_ACTIONS or action == "map-missions-put":
             limit = MAP_PLACES_MAX_BYTES if action == "map-missions-put" else NAV_MAX_BYTES
             data = sys.stdin.buffer.read(limit + 1)
@@ -1983,7 +1995,7 @@ def main():
         "map-zones-get", "map-zones-put",
         "map-places-get", "map-places-put", "map-missions-get", "map-missions-put",
         "nav-plan-preview", "nav-goto-load", "nav-mission-load",
-        "nav-start", "nav-status", "nav-stop", "nav-cancel", "nav-watch",
+        "nav-start", "nav-floor", "nav-status", "nav-stop", "nav-cancel", "nav-watch",
     ])
     p_comp.add_argument("--swap",       action="store_true", help="swap camera mapping")
     p_comp.add_argument("--device",     default=None, help="camera device path or stable id/alias (no default — "

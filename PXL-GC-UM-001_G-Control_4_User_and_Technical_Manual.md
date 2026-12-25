@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | PXL-GC-UM-001 |
-| Revision | J (draft for operator review) |
+| Revision | K (draft for operator review) |
 | Date | 2026-12-25 |
 | Applies to | G-Control 4.0.0, tag `PXLABS-v4.0.0-rc8` (commit `9c29d0587`) and later local builds |
 | Base | QGroundControl 5.1.5 (tag `qgc-v5.1.5-base`) |
@@ -25,6 +25,7 @@
 | H | 2026-12-25 | Live position starts by itself on the rover; **Show / Stop position** button, state messages (§6.8.4–6.8.5, `d83dbc8a4`, `1de5ce186`). Guess after a power-off and **The rover is here** (§6.8.6, `8d730f75f`). **Blocked** tab for glass and drop-offs (§6.7a, `1dd0ad27b`). Video: `WAITING FOR VIDEO` fault fixed (`1502d4128`), late video explained (§5.4, §10.7). Status stream, tests, troubleshooting, acceptance and open items updated; double numbers in §13 corrected. |
 | I | 2026-12-25 | A new map is made step by step from G-Control: record, build, blocked areas, accept (§6.3–6.4). One mapping drive is enough; test drives are optional and only warn (operator decision, §6.4a). Blocked areas stored on the rover (§6.7a). Status stream with acknowledged heartbeat, more Start checks (§6.9, §10.2). Comparison with the original QGroundControl (§10.8). Obstacle ring listed as future work (§13.30). Statuses, troubleshooting, acceptance and open items updated. |
 | J | 2026-12-25 | Safety line round the rover and `too narrow here` at places (§6.4). **Obstacle removed** (§6.7a.7), shown only when the rover software supports it. Button to switch the rover to the map shown, also while it searches. Unsaved areas and places survive a crash. AutoNav window movable, never under Camera View |
+| K | 2026-12-26 | **Terra is on the floor** before arming (§6.10.1a). Tested on the rover 2026-12-26: disarmed on the floor, and 25 s armed in AutoNav without Start. No self-driven run yet: the stop trials come first |
 
 ---
 
@@ -49,7 +50,7 @@
 | Live rover position on a saved map, starts by itself | rover | Working, operator-checked parked 2026-12-25; drive check pending (§6.8.4) |
 | "Maybe here" marker, **The rover is here** | rover | Built; rover command live since 2026-12-25 12:00; not yet used from G-Control (§6.8.6) |
 | Blocked areas (**Blocked** tab) | rover | Built; stored on the rover, first real save 2026-12-25; stopping at them not driven yet (§6.7a) |
-| Autonomous drive (companion `rover_nav_manager`) | rover | **Locked**: runs in display-only mode and refuses every Start — see §6.10 |
+| Autonomous drive (companion `rover_nav_manager`) | rover | Unlocked by the operator 2026-12-25, **no self-driven run yet**: stop test and floor tests are open — see §6.10 |
 | Outdoor AutoNav | rover | Design agreed (§7), not built |
 
 > **WARNING** — The AutoNav **Start** slide (§6.9) can make the rover drive once the companion's nav manager is unlocked. At this revision the nav manager runs display-only and refuses every Start. Do not arm in AutoNav before the AutoNav stop test (§2.5) has passed with the wheels off the ground.
@@ -465,29 +466,35 @@ The slide appears only when the rover reports `in AutoNav, holding: slide Start`
 
 > **WARNING** — STOP, Cancel and the keep-alive depend on the data link. The RC kill switch (channel 12) and the RC mode switch to **Manual** with the sticks centred do not, and always come first in an emergency. **Do not use Hold to stop** (§2.6).
 
-### 6.10 Autonomous start sequence (Start locked on the rover)
+### 6.10 Autonomous start sequence
 
 6.10.1 Agreed with the operator on 2026-12-24 for "Go here" and missions, indoor and outdoor alike. **Arming never starts driving, and neither does switching to AutoNav. Only the operator's Start does.**
 
 | Step | Vehicle state | Operator action | Rover |
 |---|---|---|---|
 | 1 | Manual, **disarmed** | choose a mission or "Go here"; check the planned path G-Control shows; press **Send to rover** | does not move; companion checks the plan |
-| 2 | Manual | **arm** | does not move (sticks centred) |
+| 1a | Manual, **disarmed**, on the floor | press **Terra is on the floor** and answer the question (§6.10.1a) | takes the wheel speed for its position; shows `Ready to arm` |
+| 2 | Manual | after `Ready to arm`: **arm** | does not move (sticks centred) |
 | 3 | armed | switch to **AutoNav** (RC or G-Control) | **does not move**: companion holds zero speed |
 | 4 | AutoNav, armed | **slide Start** in G-Control | drives, with path planning and obstacle avoidance |
 | any | AutoNav | **■ STOP** in G-Control | stops; the plan is **kept** |
 | any | — | RC mode switch to Manual (sticks centred), or RC kill switch | stops; the plan is **kept** |
 | 5 | armed, back in AutoNav | **slide Start** again | continues the same plan from where the rover is |
 
+6.10.1a **Terra is on the floor.** Indoors PX4 needs the wheel speed for its position. With a wheel in the air this speed makes the motors swing, so the rover uses it only after the operator's word. The button appears after **Send**, only disarmed and only with rover software that asks for it. The word counts for this plan only and is never remembered; after a disarm the next plan needs its own. Do not arm before `Ready to arm`.
+
+> **WARNING** — Never confirm with a wheel off the ground, for example on a stand.
+
 6.10.2 Setup is the same as PX4 Mission mode (plan and send in Manual, disarmed). One difference on purpose: in PX4, entering Mission mode starts the route at once; here entering AutoNav does not — only the Start slide does. As in PX4, a stopped plan stays loaded and can be continued.
 
-6.10.3 **Rover side (companion `rover_nav_manager`, ros2_ws `ee41761`, companion `4d6f8cd`)** — commands live on the rover, **Start locked** (`display_only`) until the AutoNav stop test (§2.5):
+6.10.3 **Rover side (companion `rover_nav_manager`, ros2_ws `ee41761`, companion `4d6f8cd`)** — commands live on the rover. Start was unlocked by the operator on 2026-12-25; the AutoNav stop test (§2.5) is still open. When the rover is set to `display_only`, it refuses every Start:
 
 | Command | Effect | Moves the rover? |
 |---|---|---|
 | `plan-preview` | planned path for a goal | no |
 | `goto-load` / `mission-load` | store and check a goal / mission; no Nav2 goal is created | no |
 | `nav-start` | start the loaded plan; refused unless armed, in AutoNav, plan loaded and position fresh | **yes** |
+| `nav-floor` | the operator's word that the rover stands on its wheels, for one loaded plan (`{plan_id, on_floor: true}`); refused while armed | no |
 | `nav-status` | state and reason; G-Control must call it at least every 1 s (keep-alive) | no |
 | `nav-stop` | stop now, keep the plan (Start = continue); idempotent | stops |
 | `nav-cancel` | cancel every goal, drop the plan | stops |

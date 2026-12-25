@@ -41,6 +41,43 @@ TestCase {
         verify(nav.previewOk(nav.gotoKey("m1", { x: 1, y: 2 })))
     }
 
+    // ---- "Terra is on the floor" ----
+    function br(state, reason, needs, id) { return { state: state, reason: reason || null, needs_floor: needs === true, plan_id: id || null } }
+    function loaded(b, extra) { return Object.assign({ plan_loaded: true, plan: { kind: "goto", plan_id: "a", name: "P" }, bridge: b }, extra || {}) }
+    function test_floor_old_rover_shows_nothing() {
+        connect("loaded", { plan_loaded: true, plan: { kind: "goto", plan_id: "a" } })
+        compare(nav.bridge, null); compare(nav.bridgeText, ""); compare(nav.floorPlan, "")
+        nav.confirmFloor("a"); compare(Pxlabs.count("nav-floor"), 0)
+    }
+    function test_floor_word_is_for_the_plan_on_the_screen() {
+        connect("loaded", loaded(br("off", "confirm_floor", true, "a")))
+        compare(nav.floorPlan, "a"); compare(Pxlabs.count("nav-floor"), 0)                 // never by itself
+        const why = nav.startBlockers().join("|"); verify(why.indexOf("on the floor") >= 0); verify(why.indexOf("Arm the rover") < 0)
+        feed(st("loaded", loaded(br("off", "confirm_floor", true, "b"))))
+        nav.confirmFloor("a"); compare(Pxlabs.count("nav-floor"), 0); verify(nav.feedbackError)
+        nav.confirmFloor("b"); compare(JSON.parse(Pxlabs.last("nav-floor").args[1]), { plan_id: "b", on_floor: true })
+        nav.confirmFloor("b"); compare(Pxlabs.count("nav-floor"), 1)                       // one at a time
+        Pxlabs.last("nav-floor").ok('{"ok":true}'); verify(!nav.confirmingFloor); verify(!nav.bridgeReady)   // only the rover's state counts
+        feed(st("loaded", loaded(br("getting_ready", "waiting_for_px4", false, "b")))); verify(nav.startBlockers().join("|").indexOf("do not arm yet") >= 0)
+        feed(st("loaded", loaded(br("ready_to_arm", null, false, "b")))); verify(nav.bridgeReady); verify(nav.startBlockers().join("|").indexOf("Arm the rover") >= 0)
+    }
+    function test_floor_refused_lost_or_interrupted_is_not_confirmed() {
+        connect("loaded", loaded(br("off", "confirm_floor", true, "a")))
+        nav.confirmFloor("a"); Pxlabs.last("nav-floor").fail(1, '{"ok":false,"error":"refused","reason":"position_not_valid"}')
+        verify(nav.feedbackError); verify(nav.feedback.indexOf("not confirmed") >= 0)
+        nav.confirmFloor("a"); Pxlabs.last("nav-floor").fail(4, ""); verify(nav.feedback.indexOf("NOT confirmed") >= 0)
+        nav.confirmFloor("a"); Pxlabs.last("nav-floor").cancelSilently(); tryVerify(function() { return !nav.confirmingFloor }, 1000); verify(nav.feedbackError)
+        compare(Pxlabs.count("nav-floor"), 3)
+    }
+    function test_floor_not_asked_while_armed_and_faults_are_red() {
+        connect("loaded", loaded(br("off", "confirm_floor", true, "a"), { px4: { autonav: false, armed: true } }))
+        compare(nav.floorPlan, ""); verify(nav.bridgeText.indexOf("Disarm first") >= 0)
+        feed(st("loaded", loaded(br("off", "confirm_floor", true, "a")))); nav.armed = true; compare(nav.floorPlan, ""); nav.armed = false
+        feed(st("idle", { bridge: br("off", "px4_silent") })); verify(nav.bridgeFault); verify(nav.bridgeText.indexOf("disarmed") >= 0)
+        feed(st("idle", { bridge: br("off", "no_plan_loaded") })); verify(!nav.bridgeFault); compare(nav.bridgeText, "")
+        feed(st("loaded", loaded(br("off", "gps_active")))); verify(nav.startBlockers().join("|").indexOf("Arm the rover") >= 0)
+    }
+
     // ---- keep-alive stream ----
     function test_watch_runs_only_with_rover_and_beats() {
         compare(Pxlabs.navStreams.length, 0)
