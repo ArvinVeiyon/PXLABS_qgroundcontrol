@@ -714,9 +714,13 @@ void GstVideoReceiver::_watchdog()
         if (lastSourceFrameTime == 0) {
             // PXLABS: frames pass only after the first keyframe, and the rover sends one every ~8 s. Waiting
             // just _timeout (3 s) closed the port again and again before it came. More time for the FIRST frame.
-            constexpr qint64 kFirstKeyframeGraceS = 10;
-            lastSourceFrameTime = now + kFirstKeyframeGraceS;
-            _lastSourceFrameTime.store(lastSourceFrameTime, std::memory_order_relaxed);
+            const qint64 firstKeyframeGraceS = _uri.startsWith(QLatin1String("udp"), Qt::CaseInsensitive) ? 10 : 0;
+            qint64 none = 0;               // a frame that arrives just now wins
+            if (_lastSourceFrameTime.compare_exchange_strong(none, now + firstKeyframeGraceS, std::memory_order_relaxed)) {
+                lastSourceFrameTime = now + firstKeyframeGraceS;
+            } else {
+                lastSourceFrameTime = none;
+            }
         }
 
         if (++_statsTickCounter >= 10) {

@@ -83,7 +83,10 @@ MAP_DEADLINE_S.update({"map-build-start": 40, "map-build-status": 20, "map-build
 MAP_DEADLINE_S.update({"map-loc-start": 190, "map-loc-stop": 65, "map-loc-status": 25})
 # Named places per map (companion 2026-12-24, codex-work 049598d): stored next to the
 # map on ROZ-NAV2, written atomically. put replaces the whole set; JSON on stdin.
-MAP_PLACES_ACTIONS = {"map-places-get": "places-get", "map-places-put": "places-put"}
+MAP_PLACES_ACTIONS = {"map-places-get": "places-get", "map-places-put": "places-put",
+                      # Blocked areas (glass, no-go), companion contract 2026-12-25.
+                      "map-zones-get": "zones-get", "map-zones-put": "zones-put"}
+MAP_DEADLINE_S.update({"map-zones-get": 20, "map-zones-put": 25})
 MAP_DEADLINE_S.update({"map-places-get": 20, "map-places-put": 25})
 MAP_PLACES_MAX_BYTES = 256 * 1024                  # companion limit
 # Saved missions per map (companion 2026-12-24, codex-work 17b7630): whole set, atomic.
@@ -1416,17 +1419,23 @@ def companion_actions(args, cfg):
             print("ERROR: map name must be 1-40 chars: letters, digits, _ or -", file=sys.stderr)
             return 2
         data = None
-        if action == "map-places-put":
+        if action in ("map-places-put", "map-zones-put"):
             data = sys.stdin.buffer.read(MAP_PLACES_MAX_BYTES + 1)
             if len(data) > MAP_PLACES_MAX_BYTES:
-                print("ERROR: places JSON over 256 KB", file=sys.stderr)
+                print("ERROR: JSON over 256 KB", file=sys.stderr)
                 return 2
             try:
                 doc = json.loads(data.decode("utf-8"))
             except Exception:
-                print("ERROR: places must be one JSON object on stdin", file=sys.stderr)
+                print("ERROR: input must be one JSON object on stdin", file=sys.stderr)
                 return 2
-            if not isinstance(doc, dict) or doc.get("map") != name or not isinstance(doc.get("places"), list):
+            if action == "map-zones-put":
+                if (not isinstance(doc, dict) or set(doc) != {"sha256", "zones", "no_glass"} or
+                        not isinstance(doc["zones"], list) or not isinstance(doc["no_glass"], bool) or
+                        not re.fullmatch(r"[0-9a-f]{64}", str(doc["sha256"])) or not (doc["zones"] or doc["no_glass"])):
+                    print("ERROR: zones JSON must be {\"sha256\", \"zones\": [...], \"no_glass\"}; no zones needs no_glass", file=sys.stderr)
+                    return 2
+            elif not isinstance(doc, dict) or doc.get("map") != name or not isinstance(doc.get("places"), list):
                 print("ERROR: places JSON must be {\"map\": <name>, \"places\": [...]} for this map", file=sys.stderr)
                 return 2
             data = json.dumps(doc, separators=(",", ":")).encode("utf-8")
@@ -1931,6 +1940,7 @@ def main():
         "map-record-start", "map-record-status", "map-record-stop", "map-list",
         "map-build-start", "map-build-status", "map-build-stop", "map-get", "map-live",
         "map-loc-start", "map-loc-stop", "map-loc-status",
+        "map-zones-get", "map-zones-put",
         "map-places-get", "map-places-put", "map-missions-get", "map-missions-put",
         "nav-plan-preview", "nav-goto-load", "nav-mission-load",
         "nav-start", "nav-status", "nav-stop", "nav-cancel", "nav-watch",

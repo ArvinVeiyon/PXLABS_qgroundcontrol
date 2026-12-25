@@ -32,6 +32,7 @@ Item {
     property bool   noAnswer: false          // the last question was not answered
 
     readonly property bool busy: _req !== null
+    readonly property bool changing: _req !== null && !_reqIsStatus     // a start / stop is under way: no AutoNav Start
     readonly property bool _moving: nav !== null && (nav.driving === true || nav.possibleMotion === true || nav.starting === true)
     readonly property bool otherMap: state_ === "running" && runningMap.length > 0 && runningMap !== mapName
     readonly property var  _ph: live !== null && live.locFresh === true ? live.loc : null
@@ -77,12 +78,18 @@ Item {
         onTriggered: { _loc._openTries++; _loc.openMap(_loc._ph.map) }
     }
     function _phaseText() {
-        const names = { camera: qsTr("camera"), lidar: qsTr("lidar"), wheels: qsTr("wheel data (ESCs on?)") }
+        const names = { camera: qsTr("camera"), lidar: qsTr("lidar"), wheels: qsTr("wheel data"), clock: qsTr("the clock") }
         switch (_ph.phase) {
-        case "waiting_sensors": return qsTr("Waiting for %1").arg(_ph.waitingFor.map(function(w) { return names[w] || w }).join(", ") || qsTr("the sensors"))
+        case "waiting_sensors":
+            // The ESCs stay off after power-on until someone moves the rover (Vinoth 2026-12-25).
+            if (_ph.waitingFor.indexOf("wheels") >= 0) {
+                const rest = _ph.waitingFor.filter(function(w) { return w !== "wheels" }).map(function(w) { return names[w] || w })
+                return qsTr("Push the rover a little to wake the wheels") + (rest.length ? qsTr(" · also waiting for %1").arg(rest.join(", ")) : "")
+            }
+            return qsTr("Waiting for %1").arg(_ph.waitingFor.map(function(w) { return names[w] || w }).join(", ") || qsTr("the sensors"))
         case "searching":       return _ph.trying.length ? qsTr("Finding position on %1").arg(_ph.trying) : qsTr("Finding position")
         case "no_map_saved":    return qsTr("No accepted map on the rover")
-        case "no_map_match":    return qsTr("No saved map matches this place")
+        case "no_map_match":    return qsTr("No match from here: turn or move the rover a little")
         case "choose_map":      return qsTr("More than one map fits: choose %1").arg(_ph.fits.join(qsTr(" or ")))
         case "lost":            return qsTr("Local position lost") + (_ph.reason.length ? " (" + _reason(_ph.reason) + ")" : "")
         case "not_running":
@@ -133,8 +140,8 @@ Item {
         retry.stop()
         const r = Pxlabs.companion.locStatus()
         _track(r, true)
-        r.succeeded.connect(function() { if (_done(r)) _status(_reply(r.output), "") })
-        r.failed.connect(function(err) { if (_done(r)) _status(_reply(r.output), err) })
+        r.succeeded.connect(function() { if (_done(r)) { _status(_reply(r.output), ""); _fromLive() } })
+        r.failed.connect(function(err) { if (_done(r)) { _status(_reply(r.output), err); _fromLive() } })
     }
     function _track(r, isStatus) { _req = r; _reqMs = Date.now(); _reqIsStatus = isStatus }
     function _done(r) { if (_req !== r) return false; _req = null; return true }
@@ -164,7 +171,7 @@ Item {
         state_ = what === "start" ? "starting" : "stopping"
         noAnswer = false
         _tries = 0
-        _say(what === "start" ? qsTr("Starting the live position on %1. The ESCs must be on.").arg(map) : qsTr("Stopping the live position…"), false)
+        _say(what === "start" ? qsTr("Starting the live position on %1.").arg(map) : qsTr("Stopping the live position…"), false)
         const r = what === "start" ? Pxlabs.companion.locStart(map) : Pxlabs.companion.locStop()
         _track(r, false)
         const done = function(err) {
@@ -202,7 +209,7 @@ Item {
         interval: 1000; repeat: true; running: _loc._req !== null && _loc._reqIsStatus
         onTriggered: {
             const r = _loc._req
-            if (r.complete === true || Date.now() - _loc._reqMs > _loc.statusTimeoutMs) { _loc._req = null; _loc._lost("") }
+            if (r.complete === true || Date.now() - _loc._reqMs > _loc.statusTimeoutMs) { _loc._req = null; _loc._lost(""); _loc._fromLive() }
         }
     }
 }

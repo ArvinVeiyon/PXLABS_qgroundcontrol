@@ -28,6 +28,9 @@ Rectangle {
     property var  locator: null         // PXLABSLocator (shared, owned by MainWindow): live position on / off
     property var  nav:    null          // PXLABSNav (shared, owned by MainWindow): rover position on the map
     property var  places: null          // PXLABSPlaces (shared, owned by MainWindow)
+    property var  zones:  null          // PXLABSZones (shared, owned by MainWindow)
+    property string _selZone: ""
+    readonly property bool _drawing: zones !== null && zones.draft !== null && _section === "zones"
     property var  missions: null        // PXLABSMissions (shared, owned by MainWindow)
     // Places editing on the saved map: "" | "add" | "move" | "face" (applies to _selPlace)
     property string _placeMode: ""
@@ -37,6 +40,15 @@ Rectangle {
     function _placeById(id) { return places ? places.places.find(function(p) { return p.id === id }) : undefined }
     function _mapClick(px, py) {
         const mv = recorder.mapView
+        if (_drawing && mv && places) {
+            const c = places.toMap(mv, px, py), d = zones.draft
+            // A click on the first corner closes the area.
+            if (d.length >= 3 && Math.hypot(c.x - d[0][0], c.y - d[0][1]) * _mapScale / mv.resolution < 10) {
+                const id = zones.finishDraft()
+                if (id.length) _selZone = id
+            } else zones.addPoint(c.x, c.y)
+            return
+        }
         if (!places || !mv || _placeMode === "") return
         const m = places.toMap(mv, px, py)
         if (_placeMode === "add") {
@@ -205,6 +217,7 @@ Rectangle {
                         { key: "mapping", text: qsTr("Mapping"), enabled: true },
                         { key: "maps",    text: qsTr("Maps"),    enabled: true },
                         { key: "places",  text: qsTr("Places"),  enabled: true },
+                        { key: "zones",   text: qsTr("Blocked"), enabled: true },
                         { key: "mission", text: qsTr("Mission"), enabled: true }
                     ]
                     delegate: QGCButton {
@@ -220,6 +233,7 @@ Rectangle {
                                 if (_root.places && !_root.places.loaded) _root.places.reload()
                             }
                             if (modelData.key !== "places") _root._placeMode = ""
+                            if (modelData.key === "zones" && _root.zones && !_root.zones.loaded) _root.zones.reload()
                         }
                     }
                 }
@@ -677,6 +691,141 @@ Rectangle {
                     }
                 }
 
+                // ======== Blocked areas ========
+                ColumnLayout {
+                    id: zoneCol
+                    readonly property var zs: _root.zones
+                    readonly property bool edit: zs !== null && zs.canEdit && _root._originOk && recorder.mapView !== null
+                    visible: _root._section === "zones"
+                    Layout.fillWidth: true
+                    spacing: _pad * 0.5
+
+                    QGCLabel {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        font.pointSize: _small
+                        text: !recorder.mapView ? qsTr("Open a map first: Maps → View.")
+                            : qsTr("Mark what the sensors cannot see: glass, mirrors, steps down. AutoNav must keep out of these areas on %1.").arg(recorder.mapView.name)
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: recorder.mapView !== null && zoneCol.zs !== null
+                        QGCLabel {
+                            Layout.fillWidth: true
+                            font.pointSize: _small
+                            wrapMode: Text.WordWrap
+                            color: !zoneCol.zs ? "#8090A8" : zoneCol.zs.dirty || zoneCol.zs.shaMismatch ? "#FFC060" : zoneCol.zs.loaded ? "#7CFFB0" : "#FF8080"
+                            text: !zoneCol.zs ? "" : zoneCol.zs.loading ? qsTr("Loading…") : zoneCol.zs.saving ? qsTr("Saving…")
+                                : !zoneCol.zs.loaded ? qsTr("Not loaded: read-only")
+                                : zoneCol.zs.dirty ? qsTr("⚠ Not saved on the rover")
+                                : zoneCol.zs.shaMismatch ? qsTr("⚠ Drawn on another version of this map: check each area, then Save")
+                                : zoneCol.zs.zones.length ? qsTr("%1 area(s) · saved on the rover").arg(zoneCol.zs.zones.length)
+                                : zoneCol.zs.noGlass ? qsTr("Confirmed: nothing to block") : qsTr("Nothing marked yet")
+                        }
+                        QGCButton {
+                            visible: zoneCol.zs !== null && !zoneCol.zs.loaded
+                            enabled: visible && !zoneCol.zs.loading
+                            text: qsTr("Load")
+                            onClicked: zoneCol.zs.reload()
+                        }
+                    }
+                    QGCButton {
+                        visible: zoneCol.zs !== null && zoneCol.zs.hasKept && !zoneCol.zs.dirty
+                        Layout.fillWidth: true
+                        enabled: zoneCol.edit
+                        text: qsTr("Restore unsaved changes from before")
+                        onClicked: zoneCol.zs.restoreKept()
+                    }
+                    QGCButton {
+                        visible: !_root._drawing
+                        Layout.fillWidth: true
+                        enabled: zoneCol.edit
+                        text: qsTr("＋ Draw an area")
+                        onClicked: { _root._placeMode = ""; zoneCol.zs.startDraft() }
+                    }
+                    QGCLabel {
+                        visible: _root._drawing
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        font.pointSize: _small
+                        color: "#FFB020"
+                        text: qsTr("Click the corners on the map, in order around the area. Then press Finish, or click the first corner again.")
+                    }
+                    RowLayout {
+                        visible: _root._drawing
+                        Layout.fillWidth: true
+                        QGCButton {
+                            Layout.fillWidth: true
+                            text: qsTr("Finish (%1)").arg(_root._drawing ? zoneCol.zs.draft.length : 0)
+                            enabled: _root._drawing && zoneCol.zs.draft.length >= 3
+                            onClicked: { const id = zoneCol.zs.finishDraft(); if (id.length) _root._selZone = id }
+                        }
+                        QGCButton { text: qsTr("Undo"); enabled: _root._drawing && zoneCol.zs.draft.length > 0; onClicked: zoneCol.zs.undoPoint() }
+                        QGCButton { text: qsTr("Cancel"); onClicked: zoneCol.zs.cancelDraft() }
+                    }
+                    Repeater {
+                        model: zoneCol.zs ? zoneCol.zs.zones : []
+                        delegate: Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: zoneRow.implicitHeight + _pad * 0.6
+                            radius: 4
+                            color: _root._selZone === modelData.id ? "#1C2A40" : "#141C2A"
+                            border.color: zoneCol.zs.badZone === modelData.id ? "#FFB020" : _root._selZone === modelData.id ? "#FF5050" : "transparent"
+                            MouseArea { anchors.fill: parent; onClicked: _root._selZone = modelData.id }
+                            RowLayout {
+                                id: zoneRow
+                                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: _pad * 0.4 }
+                                QGCTextField {
+                                    Layout.fillWidth: true
+                                    text: modelData.name
+                                    enabled: zoneCol.edit
+                                    maximumLength: 40
+                                    onEditingFinished: if (text.trim() !== modelData.name) { if (!zoneCol.zs.rename(modelData.id, text)) text = modelData.name }
+                                    onActiveFocusChanged: if (activeFocus) _root._selZone = modelData.id
+                                }
+                                QGCButton {
+                                    property bool armedDelete: false
+                                    text: armedDelete ? qsTr("Sure?") : qsTr("Delete")
+                                    enabled: zoneCol.edit
+                                    onClicked: { if (armedDelete) zoneCol.zs.remove(modelData.id); else { armedDelete = true; zoneDisarm.restart() } }
+                                    Timer { id: zoneDisarm; interval: 3000; onTriggered: parent.armedDelete = false }
+                                }
+                            }
+                        }
+                    }
+                    QGCCheckBox {
+                        visible: zoneCol.zs !== null && zoneCol.zs.loaded && zoneCol.zs.zones.length === 0 && !_root._drawing
+                        text: qsTr("I checked: no glass, mirrors or steps down here")
+                        enabled: zoneCol.edit
+                        checked: zoneCol.zs !== null && zoneCol.zs.noGlass
+                        onClicked: zoneCol.zs.setNoGlass(checked)
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: zoneCol.zs !== null && zoneCol.zs.loaded
+                        QGCButton {
+                            Layout.fillWidth: true
+                            text: qsTr("Save on the rover")
+                            enabled: zoneCol.edit && zoneCol.zs.canSave
+                            onClicked: zoneCol.zs.save()
+                        }
+                        QGCButton {
+                            text: qsTr("Discard changes")
+                            visible: zoneCol.zs !== null && zoneCol.zs.dirty
+                            enabled: visible && !zoneCol.zs.saving
+                            onClicked: zoneCol.zs.discard()
+                        }
+                    }
+                    QGCLabel {
+                        visible: zoneCol.zs !== null && zoneCol.zs.feedback.length > 0
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        font.pointSize: _small
+                        color: zoneCol.zs && zoneCol.zs.feedbackError ? "#FF8080" : "#C0C8D8"
+                        text: zoneCol.zs ? zoneCol.zs.feedback : ""
+                    }
+                }
+
                 // ======== Mission (editor only: no Go) ========
                 ColumnLayout {
                     visible: _root._section === "mission"
@@ -924,9 +1073,17 @@ Rectangle {
                     // Click on the map to add / move / set facing (only while a place mode is on)
                     MouseArea {
                         anchors.fill: parent
-                        enabled: _root._placeMode !== ""
+                        enabled: _root._placeMode !== "" || _root._drawing
                         cursorShape: enabled ? Qt.CrossCursor : Qt.ArrowCursor
                         onClicked: (m) => _root._mapClick(m.x / _root._mapScale, m.y / _root._mapScale)
+                    }
+                    PXLABSZoneCanvas {
+                        anchors.fill: parent
+                        visible: _root._originOk && _root.zones !== null
+                        mapView: recorder.mapView
+                        zones: _root.zones
+                        selected: _root._section === "zones" ? _root._selZone : ""
+                        pxScale: _root._mapScale
                     }
                     PXLABSRouteCanvas {
                         anchors.fill: parent

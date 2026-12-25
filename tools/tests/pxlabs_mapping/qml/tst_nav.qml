@@ -208,7 +208,7 @@ TestCase {
         connect("idle")
         compare(nav.positionProblem("m1"), "")
         verify(nav.positionProblem("other").indexOf("m1") >= 0)
-        const cases = { confirming: "confirming", no_match: "finding position", position_jump: "jumped" }
+        const cases = { confirming: "confirming", no_match: "turn or move", position_jump: "jumped" }
         for (const k in cases) {
             feed(st("idle", { localised: false, loc_reason: k }))
             verify(nav.positionProblem("m1").indexOf(cases[k]) >= 0, k)
@@ -245,6 +245,8 @@ TestCase {
         verify(nav.startBlockers().join(" ").indexOf("m1") >= 0)
         nav.shownMap = "m1"
         compare(nav.startBlockers(), [])
+        nav.positionChanging = true;  verify(nav.startBlockers().length > 0)
+        nav.positionChanging = false; compare(nav.startBlockers(), [])
         nav.livePositionEpoch = 4
         const g = nav.startGuard()
         nav.livePositionEpoch = 5                       // position interrupted during the slide

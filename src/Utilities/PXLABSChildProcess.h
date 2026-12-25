@@ -41,7 +41,11 @@ inline void pxlabsInheritOnlyStdio(QProcess* process)
                 s.handles.push_back(h);
             }
         }
-        if (!args->inheritHandles || s.handles.empty()) {
+        if (!args->inheritHandles) {
+            return;
+        }
+        if (s.handles.empty()) {
+            args->inheritHandles = false;  // nothing to pass on
             return;
         }
         SIZE_T size = 0;
@@ -52,11 +56,13 @@ inline void pxlabsInheritOnlyStdio(QProcess* process)
         s.info.StartupInfo.cb = sizeof(STARTUPINFOEXW);
         s.info.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(s.attributes.data());
         if (!InitializeProcThreadAttributeList(s.info.lpAttributeList, 1, 0, &size)) {
+            qWarning("PXLABS: helper starts with all handles (attribute list failed): video port may stay in use");
             return;                        // start the normal way rather than not at all
         }
         s.ready = true;
         if (!UpdateProcThreadAttribute(s.info.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, s.handles.data(),
                                        s.handles.size() * sizeof(HANDLE), nullptr, nullptr)) {
+            qWarning("PXLABS: helper starts with all handles (handle list refused): video port may stay in use");
             return;
         }
         args->startupInfo = reinterpret_cast<Q_STARTUPINFO*>(&s.info.StartupInfo);

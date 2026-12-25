@@ -239,6 +239,17 @@ public:
                              PXLABSRequest::Interactive, json.toUtf8());
     }
 
+    // Blocked areas (glass, no-go) of a saved map (companion contract 2026-12-25): whole set, JSON on stdin.
+    Q_INVOKABLE PXLABSRequest* mapZonesGet(const QString& name)
+    {
+        return _run({_name, QStringLiteral("map-zones-get"), QStringLiteral("--name=") + name});
+    }
+    Q_INVOKABLE PXLABSRequest* mapZonesPut(const QString& name, const QString& json)
+    {
+        return _bus->enqueue({_name, QStringLiteral("map-zones-put"), QStringLiteral("--name=") + name},
+                             PXLABSRequest::Interactive, json.toUtf8());
+    }
+
     // Saved missions of a map, stored on the rover (companion 2026-12-24): whole set.
     Q_INVOKABLE PXLABSRequest* mapMissionsGet(const QString& name)
     {

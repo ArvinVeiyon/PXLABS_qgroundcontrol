@@ -430,6 +430,11 @@ ApplicationWindow {
     PXLABSPlaces {
         id: _mappingPlaces
     }
+    // PXLABS: blocked areas (glass, no-go) of the open saved map, stored on the rover
+    property alias mappingZones: _mappingZones
+    PXLABSZones {
+        id: _mappingZones
+    }
     // PXLABS: AutoNav controller (ground rover only). Its nav-status stream is the rover's
     // keep-alive, so it runs whenever a ground rover is connected, whatever view is shown.
     property alias autoNav: _autoNav
@@ -441,6 +446,7 @@ ApplicationWindow {
         shownMap: _map ? _map.name : ""
         livePositionProblem: _mappingLive.driveProblem(shownMap, _map ? _map.sha256 || "" : "", _autoNav)
         livePositionEpoch: _mappingLive.positionEpoch
+        positionChanging: _mappingLocator.changing
         armed:  _v !== null && _v.armed === true
         flightMode: _v !== null && _v.flightMode ? _v.flightMode : ""
     }
@@ -456,7 +462,7 @@ ApplicationWindow {
         target: _mappingRecorder
         function onMapViewChanged() {
             const mv = _mappingRecorder.mapView
-            if (mv) { _mappingPlaces.open(mv.name, mv.sha256 || ""); _mappingMissions.open(mv.name) }
+            if (mv) { _mappingPlaces.open(mv.name, mv.sha256 || ""); _mappingZones.open(mv.name, mv.sha256 || ""); _mappingMissions.open(mv.name) }
         }
     }
 
@@ -493,6 +499,7 @@ ApplicationWindow {
         nav:            _autoNav
         locator:        _mappingLocator
         places:         _mappingPlaces
+        zones:          _mappingZones
         missions:       _mappingMissions
     }
 

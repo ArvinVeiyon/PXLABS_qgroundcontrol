@@ -286,6 +286,15 @@ TestCase {
         verify(!live.positionFresh)
         tryVerify(function() { return Pxlabs.streams.length === n + 1 }, 1000)
     }
+    function test_start_needs_both_rover_states_to_agree() {
+        pos({}); compare(live.driveProblem("house", "aa", null), "")         // old companion: no loc
+        const l = function(o) { const b = { phase: "valid", reason: "", waitingFor: [], trying: "", map: "house", sha: "aa", fits: [], auto: true }
+                                for (const k in o) b[k] = o[k]; live.loc = b; return live.driveProblem("house", "aa", null) }
+        compare(l({}), "")
+        verify(l({ phase: "lost" }).length > 0)
+        verify(l({ map: "other" }).length > 0)
+        verify(l({ sha: "bb" }).length > 0)
+    }
     function test_service_state_line() {
         live.wanted = true
         const s = Pxlabs.streams[Pxlabs.streams.length - 1]

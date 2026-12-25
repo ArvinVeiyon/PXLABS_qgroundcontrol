@@ -109,7 +109,7 @@ Item {
         try {
             const mv = JSON.parse(QGroundControl.loadGlobalSetting("pxlabs_fly_indoor_mapview", ""))
             if (mv && typeof mv.name === "string" && typeof mv.url === "string" && typeof mv.resolution === "number" &&
-                    Array.isArray(mv.origin) && mv.resolution > 0 && mv.sha256 && mv.url.indexOf(mv.sha256) >= 0 && typeof mv.width === "number" && typeof mv.height === "number")
+                    Array.isArray(mv.origin) && mv.origin.length >= 2 && mv.origin.every(function(v) { return typeof v === "number" && isFinite(v) }) && mv.resolution > 0 && mv.sha256 && mv.url.indexOf(mv.sha256) >= 0 && typeof mv.width === "number" && typeof mv.height === "number")
                 recorder.mapView = mv
         } catch (e) { }
     }

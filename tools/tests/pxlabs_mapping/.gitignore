@@ -4,5 +4,6 @@ qml/PXLABSMapLive.qml
 qml/PXLABSLocator.qml
 qml/PXLABSCleanMap.qml
 qml/PXLABSPlaces.qml
+qml/PXLABSZones.qml
 qml/PXLABSMissions.qml
 qml/PXLABSNav.qml

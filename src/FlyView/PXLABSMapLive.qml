@@ -88,7 +88,7 @@ Item {
     property var    position:   null
     property double positionMs: 0
     readonly property bool positionFresh: active && position !== null && _recent(positionMs)
-    // Age check that also fails when the PC clock was set back.
+    // Monotonic time: a change of the PC clock can neither renew nor age the data.
     function _recent(ms) { const age = _now - ms; return ms > 0 && age >= 0 && age < 2000 }
 
     // Where the rover is on the map (name, sha256) being shown: {state, pose, live, problem}.
@@ -120,6 +120,9 @@ Item {
         const m = onMap(mapName, mapSha, nav)
         if (m.state === "estimated") return qsTr("Position is only estimated: drive a little in Manual")
         if (m.state !== "matched") return qsTr("Rover position not confirmed: %1").arg(m.problem)
+        // The service state comes from another file on the rover: both must agree (Codex 2026-12-25).
+        if (loc !== null && (loc.phase !== "valid" || loc.map !== mapName || (loc.sha.length && loc.sha !== mapSha)))
+            return qsTr("Rover position not confirmed yet (%1)").arg(loc.phase)
         return position.driveValid ? "" : qsTr("Rover does not allow AutoNav with this position yet")
     }
     readonly property int positionEpoch: positionFresh ? position.epoch : -1
@@ -146,7 +149,7 @@ Item {
         const str = function(v) { return typeof v === "string" ? v : "" }
         const list = function(v) { return Array.isArray(v) ? v.filter(function(x) { return typeof x === "string" && x.length > 0 }) : [] }
         return { phase: o.phase, reason: str(o.reason), waitingFor: list(o.waiting_for), trying: str(o.trying),
-                 map: str(o.map), fits: list(o.fits), auto: o.auto === true }
+                 map: str(o.map), sha: str(o.sha256), fits: list(o.fits), auto: o.auto === true }
     }
     property string error:     ""
     property int    lines:     0
@@ -159,7 +162,7 @@ Item {
     signal updated()
 
     property var    _stream:   null
-    property double _now:      Date.now()
+    property double _now:      Pxlabs.monoMs()
     property int    _restartMs: 3000
     // Late data: the rover's own time stamp must keep up with the PC clock. The two clocks are not compared
     // directly: the smallest difference seen in this stream is the reference (Codex 2026-12-25).
@@ -213,7 +216,7 @@ Item {
             updated()
             return
         }
-        const now = Date.now()
+        const now = Pxlabs.monoMs()
         lastLineMs = now
         _now = now
         lines++
@@ -293,7 +296,7 @@ Item {
     }
     // A stream that hangs, or stays late, is opened again. Display only: nothing on the rover restarts.
     function _check() {
-        _now = Date.now()
+        _now = Pxlabs.monoMs()
         if (_stream === null) return
         if (_now < _openMs || _now < lastLineMs) { _openMs = _now; lastLineMs = 0; _clear(); updated() }   // PC clock set back
         const silent = lastLineMs > 0 ? _now - lastLineMs > silentMs : _now - _openMs > firstLineMs
@@ -309,11 +312,12 @@ Item {
         if (_stream !== null || !wanted) return
         const st = Pxlabs.companion.mapLive()
         _stream = st
-        _openMs = Date.now()
+        _openMs = Pxlabs.monoMs()
         lastLineMs = 0
         _lateMs = 0
         _minOffset = NaN
         delayed = false
+        path = []                       // the wheel odometry may have started again: never join two trails
         // A stopped stream can still deliver queued lines: only the current one counts.
         st.line.connect(function(text) { if (_live._stream === st) _live._onLine(text) })
         st.finished.connect(function(code, err) {

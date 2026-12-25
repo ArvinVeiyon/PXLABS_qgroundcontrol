@@ -33,6 +33,8 @@ qt_add_qml_module(FlyViewModule
         PXLABSFlyIndoorMap.qml
         PXLABSCleanMap.qml
         PXLABSPlaces.qml
+        PXLABSZones.qml
+        PXLABSZoneCanvas.qml
         PXLABSPlaceMarker.qml
         PXLABSMissions.qml
         PXLABSRouteCanvas.qml

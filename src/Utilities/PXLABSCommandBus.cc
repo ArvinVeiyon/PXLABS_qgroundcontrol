@@ -32,7 +32,8 @@ bool mapRead(const QStringList& args)
            (args.value(1) == "map-record-status" || args.value(1) == "map-list" ||
             args.value(1) == "map-build-status" || args.value(1) == "map-places-get" ||
             args.value(1) == "map-missions-get" || args.value(1) == "nav-plan-preview" ||
-            args.value(1) == "nav-status" || args.value(1) == "map-loc-status");
+            args.value(1) == "nav-status" || args.value(1) == "map-loc-status" ||
+            args.value(1) == "map-zones-get");
 }
 
 // AutoNav Stop / Cancel: always allowed, jump the queue (see enqueue).
@@ -72,6 +73,8 @@ int mapTimeoutS(const QStringList& args)
     if (a == "map-record-start") return 55;
     if (a == "map-build-start" || a == "map-build-stop") return 45;
     if (a == "map-build-status") return 25;
+    if (a == "map-zones-get")    return 25;
+    if (a == "map-zones-put")    return 30;
     if (a == "map-places-get")   return 25;
     if (a == "map-places-put")   return 30;
     if (a == "map-missions-get") return 25;
@@ -106,6 +109,7 @@ Permission permission(const QStringList& args)
             // Live position on a saved map: display only on the rover, no motion.
             "map-loc-start", "map-loc-stop", "map-loc-status",
             // Places: a list of names/positions stored next to the map. No motion, no radio.
+            "map-zones-get", "map-zones-put",
             "map-places-get", "map-places-put", "map-missions-get", "map-missions-put",
             // AutoNav: runs armed by design. The ROVER refuses nav-start unless PX4 is armed AND in
             // AutoNav AND its position is good; preview / loads never drive; stop / cancel only stop.

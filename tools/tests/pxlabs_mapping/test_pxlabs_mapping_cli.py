@@ -41,6 +41,19 @@ class Mapping(unittest.TestCase):
             rc, calls = run(["companion", action])
             self.assertEqual((rc, calls), (0, ["/home/roz/bin/rover-map " + remote]))
 
+    def test_zones_put_is_checked_before_ssh(self):
+        import io, json
+        sha = "a" * 64
+        good = {"sha256": sha, "zones": [{"id": "z1", "name": "Glass", "polygon": [[0, 0], [1, 0], [1, 1]]}], "no_glass": False}
+        def put(doc):
+            with patch.object(sys, "stdin", Mock(buffer=io.BytesIO(json.dumps(doc).encode()))), patch("sys.stderr"):
+                return run(["companion", "map-zones-put", "--name=house"])
+        self.assertEqual(put(good), (0, ["/home/roz/bin/rover-map zones-put house"]))
+        self.assertEqual(put({**good, "zones": [], "no_glass": True})[0], 0)
+        for bad in [{**good, "zones": []}, {**good, "sha256": "x"}, {**good, "no_glass": 1}, {"zones": []}, []]:
+            self.assertEqual(put(bad), (2, []), bad)
+        self.assertEqual(run(["companion", "map-zones-get", "--name=house"]), (0, ["/home/roz/bin/rover-map zones-get house"]))
+
     def test_live_position_commands(self):
         rc, calls = run(["companion", "map-loc-start", "--name=house_v6"])
         self.assertEqual((rc, calls), (0, ["/home/roz/bin/rover-map loc-start house_v6"]))

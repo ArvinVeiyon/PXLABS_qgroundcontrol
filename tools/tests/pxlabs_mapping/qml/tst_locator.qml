@@ -104,10 +104,13 @@ TestCase {
         open(offLine)
         const t = function() { return loc.statusText({ state: "none", problem: "P" }) }
         phase("waiting_sensors", { waitingFor: ["wheels", "camera"] })
-        verify(t().indexOf("ESCs") >= 0 && t().indexOf("camera") >= 0)
+        verify(t().indexOf("Push the rover") >= 0 && t().indexOf("camera") >= 0)
+        phase("waiting_sensors", { waitingFor: ["wheels"] }); verify(t().indexOf("also") < 0)
+        phase("waiting_sensors", { waitingFor: ["clock"] });  verify(t().indexOf("clock") >= 0 && t().indexOf("Push") < 0)
+        phase("waiting_sensors", { waitingFor: ["gizmo"] });  verify(t().indexOf("gizmo") >= 0)
         compare(loc.state_, "running")
         phase("searching", { trying: "house" });  verify(t().indexOf("house") >= 0)
-        phase("no_map_match");                    verify(t().indexOf("No saved map matches") >= 0)
+        phase("no_map_match");                    verify(t().indexOf("turn or move") >= 0)
         phase("lost", { map: "m1", reason: "odometry_reset" }); verify(t().indexOf("lost") >= 0 && t().indexOf("wheel data") >= 0)
         phase("no_map_saved");                    compare(loc.state_, "off"); verify(t().indexOf("No accepted map") >= 0)
         phase("not_running", { reason: "recording" }); verify(t().indexOf("recording") >= 0)
@@ -116,6 +119,16 @@ TestCase {
         phase("valid", { map: "m1" });            compare(t(), "P")          // the map check still decides
         verify(loc.statusText({ state: "matched", problem: "" }).indexOf("confirmed") >= 0)
         compare(n("loc-status"), 1)                                          // no polling needed
+    }
+    function test_live_state_wins_over_a_lost_reply() {
+        loc.wanted = true                                                     // question open
+        phase("not_running", { reason: "operator_stop" })
+        verify(!loc.changing)
+        Pxlabs.last("loc-status").fail(4, "")
+        compare(loc.state_, "off")
+        verify(loc.canPress)
+        loc.press()
+        verify(loc.changing)                                                  // locks AutoNav Start
     }
     function test_choose_map() {
         open(offLine)

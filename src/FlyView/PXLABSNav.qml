@@ -400,6 +400,7 @@ Item {
     }
     // Objection from the live position line (PXLABSMapLive.driveProblem); "" = none.
     property string livePositionProblem: ""
+    property bool   positionChanging: false      // the live position is being started / stopped
     property int    livePositionEpoch: -1        // rises when the rover's position was interrupted
     property string shownMap: ""                 // map the operator sees; "" = none
     function startBlockers() {
@@ -411,9 +412,10 @@ Item {
         if (typeof status.localised !== "boolean") r.push(qsTr("Rover does not report if its position is known: update the companion"))
         else if (!localised) r.push(qsTr("Rover position not found on this map yet: drive a little in Manual")
                                + (status.loc_reason ? " (" + reasonText(status.loc_reason) + ")" : ""))
+        if (positionChanging) r.push(qsTr("The live position is being started or stopped"))
         if (localised && livePositionProblem.length) r.push(livePositionProblem)
         if (shownMap.length && status.map !== shownMap) r.push(qsTr("Rover navigates on the map %1, not on the one shown").arg(status.map || "?"))
-        if (status.setup_problem) r.push(qsTr("Rover setup fault: %1").arg(reasonText(status.setup_problem)))
+        if (status.setup_problem) r.push(qsTr("Rover not ready to drive: %1").arg(reasonText(status.setup_problem)))
         if (!planLoaded) r.push(qsTr("Nothing loaded: preview and Send a plan first"))
         const retarget = navState === "running" && plan !== null && plan.kind === "goto" && job !== null && job.kind === "goto" && newPlanOverJob
         if (planLoaded && navState !== "waiting_start" && !retarget) {
@@ -538,7 +540,7 @@ Item {
             stale_start: qsTr("a stop came after this Start"), plan_changed: qsTr("the plan changed"),
             // why the rover does not know its position (loc_reason)
             rtabmap_silent: qsTr("map matching not running"), confirming: qsTr("match found, confirming"),
-            no_match: qsTr("finding position, can take 30 s"), match_too_old: qsTr("last map match too old"),
+            no_match: qsTr("no match yet, turn or move the rover a little"), match_too_old: qsTr("last map match too old"),
             position_jump: qsTr("position jumped"), rtabmap_restarted: qsTr("map matching restarted"),
             two_localisers: qsTr("two position sources running"), tf_mismatch: qsTr("position data does not agree"),
             pose_stale: qsTr("position data too old"),
