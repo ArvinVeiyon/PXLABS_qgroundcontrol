@@ -7,6 +7,7 @@ target_sources(${CMAKE_PROJECT_NAME}
     PRIVATE
         PXLABSApi.cc
         PXLABSApi.h
+        PXLABSChildProcess.h
         PXLABSCommandBus.cc
         PXLABSCommandBus.h
         PXLABSCommandRunner.cc

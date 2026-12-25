@@ -1,6 +1,7 @@
 // PXLABS integration — additive file, do not modify existing QGC code
 
 #include "PXLABSStream.h"
+#include "PXLABSChildProcess.h"
 
 #include <QTimer>
 
@@ -36,6 +37,7 @@ PXLABSStream::PXLABSStream(const QString& program, const QStringList& arguments,
         _pendingLine.clear();
     });
 
+    pxlabsInheritOnlyStdio(_process);
     _process->setProgram(program);
     _process->setArguments(arguments);
     // Start on the next event-loop turn so QML can connect its handlers first.

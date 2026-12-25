@@ -1,6 +1,7 @@
 // PXLABS integration — additive file, do not modify existing QGC code
 
 #include "PXLABSLinkMonitor.h"
+#include "PXLABSChildProcess.h"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -135,6 +136,7 @@ void PXLABSLinkMonitor::launchMonitorApp()
 
     if (!_monitorProc) {
         _monitorProc = new QProcess(this);
+        pxlabsInheritOnlyStdio(_monitorProc);
     }
 
     // Installed machines: the PyInstaller-frozen monitor ships next to

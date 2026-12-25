@@ -1,6 +1,7 @@
 // PXLABS integration — additive file, do not modify existing QGC code
 
 #include "PXLABSCommandBus.h"
+#include "PXLABSChildProcess.h"
 
 #include <algorithm>
 #include <QCoreApplication>
@@ -159,6 +160,7 @@ PXLABSCommandBus::PXLABSCommandBus(QObject* parent)
     : QObject(parent)
     , _process(new QProcess(this))
 {
+    pxlabsInheritOnlyStdio(_process);
     connect(_process, &QProcess::readyReadStandardOutput, this, &PXLABSCommandBus::_onStdOut);
     connect(_process, &QProcess::readyReadStandardError,  this, &PXLABSCommandBus::_onStdErr);
     connect(_process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
@@ -431,6 +433,7 @@ void PXLABSCommandBus::_launch(PXLABSRequest* req, bool recoveryConfirmed)
 void PXLABSCommandBus::_sendNow(const QStringList& args)
 {
     auto* p = new QProcess(this);
+    pxlabsInheritOnlyStdio(p);
     const QString cli = cliPath();
     if (cli.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive)) {
         p->setProgram(cli);

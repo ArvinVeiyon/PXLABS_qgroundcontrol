@@ -712,8 +712,11 @@ void GstVideoReceiver::_watchdog()
         const qint64 now = QDateTime::currentSecsSinceEpoch();
         qint64 lastSourceFrameTime = _lastSourceFrameTime.load(std::memory_order_relaxed);
         if (lastSourceFrameTime == 0) {
-            lastSourceFrameTime = now;
-            _lastSourceFrameTime.store(now, std::memory_order_relaxed);
+            // PXLABS: frames pass only after the first keyframe, and the rover sends one every ~8 s. Waiting
+            // just _timeout (3 s) closed the port again and again before it came. More time for the FIRST frame.
+            constexpr qint64 kFirstKeyframeGraceS = 10;
+            lastSourceFrameTime = now + kFirstKeyframeGraceS;
+            _lastSourceFrameTime.store(lastSourceFrameTime, std::memory_order_relaxed);
         }
 
         if (++_statsTickCounter >= 10) {

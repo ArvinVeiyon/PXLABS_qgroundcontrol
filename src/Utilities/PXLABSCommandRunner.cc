@@ -1,6 +1,7 @@
 // PXLABS integration — additive file, do not modify existing QGC code
 
 #include "PXLABSCommandRunner.h"
+#include "PXLABSChildProcess.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -15,6 +16,7 @@ PXLABSCommandRunner::PXLABSCommandRunner(QObject* parent)
     : QObject(parent)
     , _process(new QProcess(this))
 {
+    pxlabsInheritOnlyStdio(_process);
     connect(_process, &QProcess::readyReadStandardOutput, this, &PXLABSCommandRunner::_onStdOut);
     connect(_process, &QProcess::readyReadStandardError,  this, &PXLABSCommandRunner::_onStdErr);
     connect(_process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
