@@ -34,19 +34,65 @@ Item {
     readonly property bool busy: _req !== null
     readonly property bool _moving: nav !== null && (nav.driving === true || nav.possibleMotion === true || nav.starting === true)
     readonly property bool otherMap: state_ === "running" && runningMap.length > 0 && runningMap !== mapName
-    readonly property bool canPress: !busy && !_moving &&
+    readonly property var  _ph: live !== null && live.locFresh === true ? live.loc : null
+    readonly property var  choices: _ph !== null && _ph.phase === "choose_map" && !busy && !_moving ? _ph.fits : []
+    signal openMap(string name)              // show the map the rover really uses
+    readonly property bool canPress: !busy && (otherMap || !_moving) &&
             (state_ === "running" || (state_ === "unknown" && noAnswer) || (state_ === "off" && mapName.length > 0))
     readonly property string buttonText: state_ === "starting" ? qsTr("Position: starting…")
             : state_ === "stopping" ? qsTr("Position: stopping…")
-            : state_ === "running"  ? (otherMap ? qsTr("Stop position on %1").arg(runningMap) : qsTr("Stop position"))
+            : state_ === "running"  ? (otherMap ? qsTr("Open map %1").arg(runningMap) : qsTr("Stop position"))
             : state_ === "off"      ? qsTr("Show position")
             : noAnswer              ? qsTr("Position: ask again") : qsTr("Position: checking…")
 
     function press() {
         if (!canPress) return
         if (state_ === "off") _send("start")
+        else if (otherMap) openMap(runningMap)
         else if (state_ === "running") _send("stop")
         else check()
+    }
+
+    // Two maps fit: the operator picks one of those the rover named.
+    function choose(name) { if (choices.indexOf(name) >= 0) _send("start", name) }
+
+    // The live stream carries the service state: used at once, without asking (companion 2026-12-25).
+    function _fromLive() {
+        if (_ph === null || busy || !wanted) return
+        const off = _ph.phase === "not_running" || _ph.phase === "no_map_saved"
+        retry.stop()
+        _tries = 0
+        noAnswer = false
+        runningMap = off ? "" : _ph.map
+        state_ = off ? "off" : "running"
+    }
+    on_PhChanged: { _openTries = 0; _fromLive() }
+    // No map open and the rover has confirmed one: open it. Repeated, because the recorder may not be
+    // ready to fetch right after power-on; limited, so a failing fetch does not go on for ever.
+    property int _openTries: 0
+    property int openRetryMs: 4000
+    Timer {
+        interval: _loc.openRetryMs; repeat: true; triggeredOnStart: true
+        running: _loc.wanted && _loc._ph !== null && _loc._ph.phase === "valid" && !_loc.mapName.length && _loc._openTries < 30
+        onTriggered: { _loc._openTries++; _loc.openMap(_loc._ph.map) }
+    }
+    function _phaseText() {
+        const names = { camera: qsTr("camera"), lidar: qsTr("lidar"), wheels: qsTr("wheel data (ESCs on?)") }
+        switch (_ph.phase) {
+        case "waiting_sensors": return qsTr("Waiting for %1").arg(_ph.waitingFor.map(function(w) { return names[w] || w }).join(", ") || qsTr("the sensors"))
+        case "searching":       return _ph.trying.length ? qsTr("Finding position on %1").arg(_ph.trying) : qsTr("Finding position")
+        case "no_map_saved":    return qsTr("No accepted map on the rover")
+        case "no_map_match":    return qsTr("No saved map matches this place")
+        case "choose_map":      return qsTr("More than one map fits: choose %1").arg(_ph.fits.join(qsTr(" or ")))
+        case "lost":            return qsTr("Local position lost") + (_ph.reason.length ? " (" + _reason(_ph.reason) + ")" : "")
+        case "not_running":
+            if (_ph.reason === "recording") return qsTr("Live position paused while recording a map")
+            if (_ph.reason === "building")  return qsTr("Live position paused while a map is built")
+            if (_ph.reason.indexOf("gave_up") === 0)
+                return qsTr("Live position failed on the rover: press Show position") + " (" + _ph.reason.replace(/^gave_up:?\s*/, "") + ")"
+            return qsTr("Live position is off") + (_ph.reason.length && _ph.reason !== "operator_stop" ? " (" + _reason(_ph.reason) + ")" : "")
+        }
+        return qsTr("Position not confirmed (%1)").arg(_ph.phase)       // a state this version does not know
     }
 
     property var    _req:     null
@@ -68,7 +114,9 @@ Item {
                       map_not_exported: qsTr("open the map first (Indoor → Maps → View)"),
                       map_crop_unknown: qsTr("this map cannot be used for finding the position"),
                       disk_full: qsTr("the rover's disk is full"), busy: qsTr("the rover is busy: try again"),
-                      starting: qsTr("starting") }
+                      starting: qsTr("starting"), map_tool_running: qsTr("a map tool is running"),
+                      navigation_running: qsTr("the rover's navigation is running"),
+                      odometry_reset: qsTr("wheel data restarted"), checking_map: qsTr("comparing the saved maps") }
         return !r ? "" : own[r] !== undefined ? own[r] : nav ? nav.reasonText(r) : r
     }
     function _reply(out) {
@@ -99,7 +147,7 @@ Item {
         runningMap = o.running && typeof o.map === "string" ? o.map : ""
         state_ = o.running ? "running" : "off"
         if (!o.running && o.map && typeof o.reason === "string" && o.reason.indexOf("died") === 0)
-            _say(qsTr("Live position is off: it stopped on the rover (restart or fault)."), true)
+            _say(qsTr("Live position is off: it stopped on the rover (restart or fault)."), false)
         else if (!o.running) { if (!noteBad) _say(qsTr("Live position is off."), false) }
         else _say("", false)
     }
@@ -111,8 +159,8 @@ Item {
         if (wanted && _tries < maxTries) { retry.interval = retryMs * Math.pow(2, _tries); _tries++; retry.restart() }
     }
 
-    function _send(what) {
-        const map = mapName
+    function _send(what, name) {
+        const map = name || mapName
         state_ = what === "start" ? "starting" : "stopping"
         noAnswer = false
         _tries = 0
@@ -136,6 +184,7 @@ Item {
 
     // One line for the operator: what the position is doing now.
     function statusText(onMap) {
+        if (_ph !== null && !busy && !(noteBad && state_ === "off") && _ph.phase !== "valid" && _ph.phase !== "estimated") return _phaseText()
         if (state_ !== "running" || !onMap) return note
         if (onMap.state === "matched")   return qsTr("Position confirmed on %1").arg(mapName)
         if (onMap.state === "estimated") return qsTr("Position estimated from the wheels")

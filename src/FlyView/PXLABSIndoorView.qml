@@ -1057,10 +1057,14 @@ Rectangle {
                     onClicked: if (_root.live) _root.live.clearPath()
                 }
                 QGCButton {
-                    visible: recorder.mapView !== null && _root.locator !== null && _root.locator.wanted
+                    visible: _root.locator !== null && _root.locator.wanted
                     enabled: visible && _root.locator.canPress
                     text: _root.locator ? _root.locator.buttonText : ""
                     onClicked: _root.locator.press()
+                }
+                Repeater {                      // two saved maps fit this place: the operator picks
+                    model: _root.locator !== null && _root.locator.wanted ? _root.locator.choices : []
+                    delegate: QGCButton { text: modelData; onClicked: _root.locator.choose(modelData) }
                 }
                 Item { Layout.fillWidth: true }
                 QGCLabel {

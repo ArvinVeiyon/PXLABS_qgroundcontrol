@@ -8,7 +8,14 @@ TestCase {
     name: "Locator"
     when: windowShown
     property var loc: null
-    QtObject { id: fakeLive; property bool positionFresh: false; property var position: null }
+    QtObject { id: fakeLive; property bool positionFresh: false; property var position: null
+               property bool locFresh: false; property var loc: null }
+    SignalSpy { id: openSpy; signalName: "openMap" }
+    function phase(p, o) {
+        const l = { phase: p, reason: "", waitingFor: [], trying: "", map: "", fits: [], auto: true }
+        for (const k in (o || {})) l[k] = o[k]
+        fakeLive.loc = l; fakeLive.locFresh = true
+    }
     QtObject { id: fakeNav; property bool driving: false; property bool possibleMotion: false; property bool starting: false
                function reasonText(r) { return "nav:" + r } }
 
@@ -20,10 +27,12 @@ TestCase {
     function init() {
         Pxlabs.reset()
         fakeLive.positionFresh = false; fakeLive.position = null
+        fakeLive.locFresh = false; fakeLive.loc = null
         fakeNav.driving = false; fakeNav.possibleMotion = false
         const c = Qt.createComponent("PXLABSLocator.qml")
         verify(c.status === Component.Ready, c.errorString())
         loc = c.createObject(tc, { live: fakeLive, nav: fakeNav, mapName: "m1", retryMs: 30, maxTries: 2 })
+        openSpy.target = loc; openSpy.clear()
     }
     function cleanup() { if (loc) loc.destroy(); loc = null }
     function open(reply) { loc.wanted = true; Pxlabs.last("loc-status").ok(reply) }
@@ -82,13 +91,56 @@ TestCase {
         loc.press()
         compare(n("loc-status"), 4)
     }
-    function test_other_map_is_stopped_not_replaced() {
+    function test_other_map_is_opened() {
         open(on("m2"))
         verify(loc.otherMap)
         verify(loc.buttonText.indexOf("m2") >= 0)
         loc.press()
-        compare(n("loc-start"), 0)
-        compare(n("loc-stop"), 1)
+        compare(openSpy.count, 1)
+        compare(openSpy.signalArguments[0][0], "m2")
+        compare(n("loc-start") + n("loc-stop"), 0)
+    }
+    function test_phase_lines_for_the_operator() {
+        open(offLine)
+        const t = function() { return loc.statusText({ state: "none", problem: "P" }) }
+        phase("waiting_sensors", { waitingFor: ["wheels", "camera"] })
+        verify(t().indexOf("ESCs") >= 0 && t().indexOf("camera") >= 0)
+        compare(loc.state_, "running")
+        phase("searching", { trying: "house" });  verify(t().indexOf("house") >= 0)
+        phase("no_map_match");                    verify(t().indexOf("No saved map matches") >= 0)
+        phase("lost", { map: "m1", reason: "odometry_reset" }); verify(t().indexOf("lost") >= 0 && t().indexOf("wheel data") >= 0)
+        phase("no_map_saved");                    compare(loc.state_, "off"); verify(t().indexOf("No accepted map") >= 0)
+        phase("not_running", { reason: "recording" }); verify(t().indexOf("recording") >= 0)
+        phase("not_running", { reason: "gave_up: rtabmap" }); verify(t().indexOf("rtabmap") >= 0)
+        phase("brand_new");                       verify(t().indexOf("not confirmed") >= 0)
+        phase("valid", { map: "m1" });            compare(t(), "P")          // the map check still decides
+        verify(loc.statusText({ state: "matched", problem: "" }).indexOf("confirmed") >= 0)
+        compare(n("loc-status"), 1)                                          // no polling needed
+    }
+    function test_choose_map() {
+        open(offLine)
+        phase("choose_map", { fits: ["a", "b"] })
+        compare(loc.choices.length, 2)
+        loc.choose("zzz"); compare(n("loc-start"), 0)
+        loc.choose("b")
+        compare(Pxlabs.last("loc-start").args[1], "b")
+        compare(loc.choices.length, 0)
+        fakeNav.possibleMotion = true
+        Pxlabs.last("loc-start").ok(on("b"))
+        compare(loc.choices.length, 0)                                       // never while it may move
+    }
+    function test_confirmed_map_opens_by_itself_only_when_none_is_open() {
+        open(offLine)
+        phase("valid", { map: "m2" }); compare(openSpy.count, 0)             // m1 is open: not replaced
+        verify(loc.otherMap)
+        loc.mapName = ""
+        phase("searching", { trying: "m2" }); phase("valid", { map: "m2" })
+        loc.openRetryMs = 50
+        tryVerify(function() { return openSpy.count >= 3 }, 1000)            // recorder not ready: tried again
+        compare(openSpy.signalArguments[0][0], "m2")
+        loc.mapName = "m2"                                                   // it opened
+        const c = openSpy.count
+        wait(200); compare(openSpy.count, c)
     }
     function test_locked_while_the_rover_may_move() {
         open(on("m1"))

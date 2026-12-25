@@ -136,6 +136,18 @@ Item {
                  driveValid: o.drive_valid === true && o.state === "valid",
                  reason: typeof o.reason === "string" ? o.reason : "" }
     }
+    // State of the rover's live position service, in every line (companion 2026-12-25): {phase, reason,
+    // waiting_for[], trying, map, fits[], auto}. null = old companion, or no fresh line.
+    property var    loc:       null
+    property double locMs:     0
+    readonly property bool locFresh: active && loc !== null && _recent(locMs)
+    function _parseLoc(o) {
+        if (!o || typeof o !== "object" || typeof o.phase !== "string" || !o.phase.length) return null
+        const str = function(v) { return typeof v === "string" ? v : "" }
+        const list = function(v) { return Array.isArray(v) ? v.filter(function(x) { return typeof x === "string" && x.length > 0 }) : [] }
+        return { phase: o.phase, reason: str(o.reason), waitingFor: list(o.waiting_for), trying: str(o.trying),
+                 map: str(o.map), fits: list(o.fits), auto: o.auto === true }
+    }
     property string error:     ""
     property int    lines:     0
     readonly property bool fresh:     active && _recent(lastMs)   // scan
@@ -233,6 +245,10 @@ Item {
             pose = null
             poseMs = 0
         }
+        // The same state again keeps the old object, so nothing is redrawn 5 times a second.
+        const lo = _parseLoc(o.loc)
+        if (JSON.stringify(lo) !== JSON.stringify(loc)) loc = lo
+        locMs = lo !== null ? now : 0
         position = _parsePosition(o.position)
         positionMs = position !== null ? now : 0
         const s = o.scan
@@ -269,6 +285,8 @@ Item {
         pose = null
         scan = []
         position = null
+        loc = null
+        locMs = 0
         lastMs = 0
         poseMs = 0
         positionMs = 0

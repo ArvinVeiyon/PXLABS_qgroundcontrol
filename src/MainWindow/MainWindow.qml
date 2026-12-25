@@ -480,6 +480,7 @@ ApplicationWindow {
         nav:     _autoNav
         wanted:  _mappingLive.wanted && _autoNav.wanted
         mapName: _mappingRecorder.mapView ? _mappingRecorder.mapView.name : ""
+        onOpenMap: (name) => _mappingRecorder.viewMap(name)
     }
 
     PXLABSIndoorView {

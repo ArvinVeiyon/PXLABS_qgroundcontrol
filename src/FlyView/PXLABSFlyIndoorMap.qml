@@ -504,10 +504,14 @@ Item {
                 onClicked: { savedMap.follow = false; savedMap.fit() }
             }
             QGCButton {
-                visible: _root.indoorActive && _root._mv !== null && _root.locator !== null && _root.locator.wanted
+                visible: _root.indoorActive && _root.locator !== null && _root.locator.wanted
                 enabled: visible && _root.locator.canPress
                 text: _root.locator ? _root.locator.buttonText : ""
                 onClicked: _root.locator.press()
+            }
+            Repeater {                      // two saved maps fit this place: the operator picks
+                model: _root.indoorActive && _root.locator !== null && _root.locator.wanted ? _root.locator.choices : []
+                delegate: QGCButton { text: modelData; onClicked: _root.locator.choose(modelData) }
             }
         }
     }
@@ -773,6 +777,7 @@ Item {
         // Base message first, then the draft-route warning in EVERY map case (Codex R13B).
         readonly property string _base: _root.view === "live"
               ? qsTr("Live lidar around the rover · odometry (drifts) · display only")
+                + (_root.locator && _root.locator.wanted && _root.locator.statusText(null) ? " · " + _root.locator.statusText(null) : "")
               : !_root._mv ? ""
               : !_root._originOk ? qsTr("⚠ This map has a rotated origin: rover position not shown")
               : _root.cleanMap && flyClean.fallback.length ? flyClean.fallback

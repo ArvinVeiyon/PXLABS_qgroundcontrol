@@ -286,6 +286,17 @@ TestCase {
         verify(!live.positionFresh)
         tryVerify(function() { return Pxlabs.streams.length === n + 1 }, 1000)
     }
+    function test_service_state_line() {
+        live.wanted = true
+        const s = Pxlabs.streams[Pxlabs.streams.length - 1]
+        const send = function(l) { s.line(JSON.stringify({ t: 1, pose: null, scan: null, rec: false, position: null, loc: l })) }
+        send({ phase: "waiting_sensors", reason: null, waiting_for: ["wheels", 3], trying: null, map: null, sha256: null, fits: [], auto: true })
+        verify(live.locFresh)
+        compare(live.loc.waitingFor, ["wheels"])
+        compare(live.loc.map, "")
+        send({ phase: 7 });  verify(!live.locFresh)
+        send(undefined);     verify(!live.locFresh)                   // old companion
+    }
     function test_pc_clock_set_back() {
         pos({})
         live.positionMs = Date.now() + 60000
