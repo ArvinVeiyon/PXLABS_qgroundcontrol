@@ -256,6 +256,7 @@ ApplicationWindow {
     readonly property int _skipUnsavedMissionCheckMask: 0x01
     readonly property int _skipPendingParameterWritesCheckMask: 0x02
     readonly property int _skipActiveConnectionsCheckMask: 0x04
+    readonly property int _skipIndoorEditsCheckMask: 0x08     // PXLABS
     property int _closeChecksToSkip: 0
     property bool _reentrantCloseGuard: false
     property string controlWarning: ""
@@ -297,10 +298,13 @@ ApplicationWindow {
         z: 10000
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
+        // never over the toolbar (arming state, battery) nor over the text of a native confirm slider
+        anchors.topMargin: ScreenTools.toolbarHeight + 4 + (globals.guidedControllerFlyView && globals.guidedControllerFlyView.guidedUIVisible && flyView.visible ? ScreenTools.defaultFontPixelHeight * 7 : 0)
         width: Math.min(parent.width, 760)
         height: warningRow.implicitHeight + 20
         visible: mainWindow.controlWarning.length > 0
         color: "#981b25"
+        MouseArea { anchors.fill: parent }          // no click through to what it covers
         RowLayout {
             id: warningRow
             anchors.fill: parent
@@ -326,6 +330,9 @@ ApplicationWindow {
         if (!(_closeChecksToSkip & _skipUnsavedMissionCheckMask) && !checkForUnsavedMission()) {
             return false
         }
+        if (!(_closeChecksToSkip & _skipIndoorEditsCheckMask) && !checkForUnsavedIndoorEdits()) {
+            return false
+        }
         if (!(_closeChecksToSkip & _skipPendingParameterWritesCheckMask) && !checkForPendingParameterWrites()) {
             return false
         }
@@ -334,6 +341,20 @@ ApplicationWindow {
         }
         finishCloseProcess()
         return true
+    }
+
+    // PXLABS: blocked areas and places live on the rover; unsaved edits are only in memory
+    function checkForUnsavedIndoorEdits() {
+        if (!_mappingZones.hasUnsaved && !_mappingPlaces.hasUnsaved) return true
+        let accepted = false
+        _reentrantCloseGuard = true
+        _showMessageDialogWorker(mainWindow, qsTr("Unsaved indoor edits"),
+                          qsTr("Blocked areas or places are not saved on the rover. If you close you will lose them. Are you sure you want to close?"),
+                          Dialog.Yes | Dialog.No,
+                          function() { accepted = true; _closeChecksToSkip |= _skipIndoorEditsCheckMask; performCloseChecks() },
+                          function() { if (!accepted) _reentrantCloseGuard = false },
+                          true /* bypassNavigationCheck */)
+        return false
     }
 
     function checkForUnsavedMission() {
@@ -425,6 +446,16 @@ ApplicationWindow {
         id: _mappingRecorder
     }
 
+    // PXLABS: making a new map step by step; the job runs on the rover
+    property alias mappingCreate: _mappingCreate
+    PXLABSMapCreate {
+        id: _mappingCreate
+        recorder: _mappingRecorder
+        zones:    _mappingZones
+        wanted:   indoorView.visible
+    }
+    Binding { target: _mappingRecorder; property: "jobRunning"; value: _mappingCreate.running }
+
     // PXLABS: named places of the open saved map (stored on the rover). Follows the map in view.
     property alias mappingPlaces: _mappingPlaces
     PXLABSPlaces {
@@ -434,6 +465,8 @@ ApplicationWindow {
     property alias mappingZones: _mappingZones
     PXLABSZones {
         id: _mappingZones
+        readonly property var _mv: _mappingRecorder.mapView
+        bounds: _mv ? { x0: _mv.origin[0], y0: _mv.origin[1], x1: _mv.origin[0] + _mv.width * _mv.resolution, y1: _mv.origin[1] + _mv.height * _mv.resolution } : null
     }
     // PXLABS: AutoNav controller (ground rover only). Its nav-status stream is the rover's
     // keep-alive, so it runs whenever a ground rover is connected, whatever view is shown.
@@ -444,6 +477,8 @@ ApplicationWindow {
         wanted: _v !== null && _v.groundRover === true
         readonly property var _map: _mappingRecorder.mapView
         shownMap: _map ? _map.name : ""
+        shownMapSha: _map ? _map.sha256 || "" : ""
+        recheckLive: _mappingLive.recheck
         livePositionProblem: _mappingLive.driveProblem(shownMap, _map ? _map.sha256 || "" : "", _autoNav)
         livePositionEpoch: _mappingLive.positionEpoch
         positionChanging: _mappingLocator.changing
@@ -471,6 +506,7 @@ ApplicationWindow {
     property alias mappingLive: _mappingLive
     PXLABSMapLive {
         id: _mappingLive
+        clockOffsetMax: _autoNav.clockOffsetMax
         wanted: (indoorView.visible && (indoorView._canvasMode === "live" || _mappingRecorder.mapView !== null)) ||
                 (flyView.visible && _mappingRecorder.flyIndoorLive) ||
                 (flyView.visible && _mappingRecorder.hudOpen && _mappingRecorder.hudLidar &&
@@ -486,7 +522,13 @@ ApplicationWindow {
         nav:     _autoNav
         wanted:  _mappingLive.wanted && _autoNav.wanted
         mapName: _mappingRecorder.mapView ? _mappingRecorder.mapView.name : ""
-        onOpenMap: (name) => _mappingRecorder.viewMap(name)
+        mapSha:  _mappingRecorder.mapView ? _mappingRecorder.mapView.sha256 || "" : ""
+        onOpenMap: (name) => {
+            const before = _mappingRecorder.mapView
+            _mappingRecorder.viewMap(name, function() {
+                return _mappingRecorder.mapView === before && (before !== null || _mappingLocator._mapToOpen === name)
+            })
+        }
     }
 
     PXLABSIndoorView {
@@ -500,7 +542,18 @@ ApplicationWindow {
         locator:        _mappingLocator
         places:         _mappingPlaces
         zones:          _mappingZones
+        create:         _mappingCreate
         missions:       _mappingMissions
+    }
+
+    // PXLABS: leaving the Fly View must not take AutoNav STOP away
+    PXLABSNavStop {
+        nav: _autoNav
+        z: 9000
+        visible: _autoNav.showStop && (!flyView.visible || toolDrawer.visible || QGroundControl.videoManager.fullScreen)
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: ScreenTools.defaultFontPixelHeight
     }
 
     footer: LogReplayStatusBar {

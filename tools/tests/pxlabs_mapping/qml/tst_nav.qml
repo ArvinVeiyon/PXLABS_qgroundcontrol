@@ -13,21 +13,22 @@ TestCase {
         Pxlabs.reset()
         const c = Qt.createComponent("PXLABSNav.qml")
         verify(c.status === Component.Ready, c.errorString())
-        nav = c.createObject(tc, { _restartMs: 50, heartbeatMs: 50 })
+        nav = c.createObject(tc, { _restartMs: 50, heartbeatMs: 50, livePositionEpoch: 1, shownMapSha: "aa" })
     }
     function cleanup() { if (nav) nav.destroy(); nav = null }
 
     function st(state, extra) {
         const o = { ok: true, state: state, reason: null, map: "m1", pos_source: "map", localised: true, pose: { x: 1, y: 2, yaw: 0 },
-                    px4: { autonav: false, armed: false }, plan: null, plan_loaded: false, resumable: false, stop_seq: 3 }
+                    px4: { autonav: false, armed: false }, plan: null, plan_loaded: false, resumable: false, stop_seq: 3, age_s: 0 }
         for (const k in (extra || {})) o[k] = extra[k]
         return JSON.stringify(o)
     }
+    function hbOf(line) { return String(line).split(":")[0] }
     function stream() { return Pxlabs.navStreams[Pxlabs.navStreams.length - 1] }
     // The rover echoes the newest beat id, then prints the status (nav-watch protocol).
     function feed(text, s) {
         s = s || stream()
-        s.line(JSON.stringify({ hb: s.sent[s.sent.length - 1] }))
+        s.line(JSON.stringify({ hb: hbOf(s.sent[s.sent.length - 1]) }))
         s.line(text)
     }
     function connect(state, extra) {
@@ -252,6 +253,64 @@ TestCase {
         nav.livePositionEpoch = 5                       // position interrupted during the slide
         nav.start(g)
         verify(!nav.starting)
+        nav.shownMapSha = "aa"
+        const g2 = nav.startGuard()
+        nav.shownMapSha = "bb"                          // same name, new version during the slide
+        nav.start(g2)
+        verify(!nav.starting); compare(Pxlabs.count("nav-start"), 0)
+        let asked = 0
+        nav.recheckLive = function() { asked++; nav.livePositionProblem = "too old" }
+        nav.start(nav.startGuard())
+        compare(asked, 1); compare(Pxlabs.count("nav-start"), 0)
+    }
+    function test_start_needs_position_number_and_map_version() {
+        connect("waiting_start", { plan_loaded: true, plan: { kind: "goto", plan_id: "a" } })
+        compare(nav.startBlockers(), [])
+        nav.livePositionEpoch = -1; verify(nav.startBlockers().length > 0)
+        nav.livePositionEpoch = 1; nav.shownMapSha = ""; verify(nav.startBlockers().length > 0)
+        nav.start(nav.startGuard()); compare(Pxlabs.count("nav-start"), 0)
+    }
+    function test_beat_names_the_newest_answer() {
+        nav.wanted = true
+        const s = stream(), first = hbOf(s.sent[0])
+        compare(s.sent[0], first + ":")                              // first beat: nothing received yet
+        s.line(st("idle", { hb: first }))
+        nav._beat(); compare(s.sent[s.sent.length - 1], nav._beatId + ":" + first)
+        s.line(st("idle", { hb: "999" })); nav._beat()               // a foreign id is never confirmed
+        compare(s.sent[s.sent.length - 1].split(":")[1], first)
+        nav.wanted = false; nav.wanted = true
+        compare(stream().sent[0].split(":")[1], "")                  // new connection
+    }
+    function test_status_age_and_clock() {
+        nav.wanted = true
+        const s = stream(), t = Date.now() / 1000
+        s.line(st("idle", { hb: hbOf(s.sent[0]), age_s: 2.9, stamp_utc: t - 2.9 }))
+        verify(nav.fresh); verify(Math.abs(nav.clockOffsetMax) < 1000)
+        // an old status, or one without an age, neither renews the keep-alive nor is acknowledged
+        const before = nav._lastLineMs, ack = nav._ackId
+        nav._beat(); s.line(st("idle", { hb: String(nav._beatId), age_s: 4 }))
+        nav._beat(); s.line(st("idle", { hb: String(nav._beatId), age_s: null }))
+        nav._beat(); s.line(JSON.stringify({ ok: false, error: "x", hb: String(nav._beatId) }))
+        compare(nav._lastLineMs, before); compare(nav._ackId, ack); verify(!nav.fresh)
+    }
+    function test_stop_stays_when_another_vehicle_is_chosen() {
+        connect("running", {}); verify(nav.showStop)
+        nav.wanted = false; verify(nav.showStop); verify(nav.motionUnknown)
+        nav.stop(); Pxlabs.last("nav-stop").fail(4, "OUTCOME UNKNOWN"); verify(nav.stopFailed); verify(nav.showStop)
+    }
+    function test_status_order_and_split_echo() {
+        connect("loaded", {})
+        const s = Pxlabs.navStreams[Pxlabs.navStreams.length - 1]
+        nav._beat(); const a = nav._beatId
+        nav._beat(); const b = nav._beatId
+        s.line(JSON.stringify({ hb: String(b), ok: true, age_s: 0, state: "running" }))
+        s.line(JSON.stringify({ hb: String(a), ok: true, age_s: 0, state: "stopped" }))        // overtaken
+        compare(nav.status.state, "running")
+        nav._beat()
+        s.line(JSON.stringify({ hb: String(nav._beatId) }))
+        s.line("not json")
+        s.line(JSON.stringify({ ok: true, age_s: 0, state: "stopped" }))                       // the echo is used up
+        compare(nav.status.state, "running")
     }
     function test_start_unknown_outcome_warns() {
         connect("waiting_start", { plan_loaded: true, plan: { kind: "goto", plan_id: "a" } })
@@ -392,7 +451,7 @@ TestCase {
     function test_start_sends_guard() {
         connect("waiting_start", { plan_loaded: true, stop_seq: 7, plan: { kind: "goto", plan_id: "pl-9" } })
         nav.start(nav.startGuard())
-        compare(JSON.parse(Pxlabs.last("nav-start").args[1]), { plan_id: "pl-9", stop_seq: 7 })
+        compare(JSON.parse(Pxlabs.last("nav-start").args[1]), { plan_id: "pl-9", stop_seq: 7, epoch: 1, sha256: "aa" })
     }
     function test_no_guard_no_start() {
         connect("waiting_start", { plan_loaded: true, stop_seq: undefined, plan: { kind: "goto", plan_id: "a" } })
@@ -516,7 +575,7 @@ TestCase {
     function test_native_watch_line_with_hb_field() {
         nav.wanted = true
         const s0 = stream()
-        const o = JSON.parse(st("idle")); o.hb = s0.sent[s0.sent.length - 1]
+        const o = JSON.parse(st("idle")); o.hb = hbOf(s0.sent[s0.sent.length - 1])
         s0.line(JSON.stringify(o))
         verify(nav.fresh)
     }

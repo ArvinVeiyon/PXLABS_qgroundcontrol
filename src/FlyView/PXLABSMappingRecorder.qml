@@ -78,7 +78,7 @@ Item {
     // "Idle" only counts while it is fresh (Codex R2-3): old idle evidence does not enable Start.
     readonly property bool idleFresh: recState === "idle" && (_now - lastGoodMs) < _staleMs
     // Start / View / Build need a fresh confirmed idle and no other mapping job (Codex R2-1).
-    readonly property bool canMapOps: idleFresh && !busy
+    readonly property bool canMapOps: idleFresh && !busy && !jobRunning
     readonly property bool canStart:  canMapOps && !mapLoading && !building && !buildMaybe && !buildBusy
     readonly property bool canStop:   (recState === "recording" || recState === "unknown") && !stopping
     property bool   viewActive:     false         // Indoor view visible: keep idle status fresh
@@ -286,7 +286,11 @@ Item {
     }
 
     // ---- commands ----------------------------------------------------------
-    function start(label) {
+    // purpose: "map" = the rover makes the map by itself after Stop; "test" = test drive for testMap.
+    signal nameTaken(string name)
+    signal testNotStarted(string reason)   // the recording is saved, but the rover did not start its check
+    property bool jobRunning: false          // the rover is making a map (PXLABSMapCreate)
+    function start(label, purpose, testMap) {
         if (!canStart) return
         _say("", false)
         died = false
@@ -294,7 +298,7 @@ Item {
         maybeRecording = true          // from here on, a recording may exist
         recState = "unknown"           // pending: Stop allowed, View/Build/Start blocked (Codex R2-1)
         hudOpen = true                 // operator drives in Fly View: show the mini window
-        const req = Pxlabs.companion.mapRecordStart(label)
+        const req = Pxlabs.companion.mapRecordStart(label, purpose || "", testMap || "")
         _startReq = req
         req.succeeded.connect(function() {
             const o = _rec._json(req.output)
@@ -320,7 +324,12 @@ Item {
             } else {
                 _rec._toUnknown()
             }
-            _rec._say(_rec._err(req, errorText), true)
+            const refusals = { map_exists: qsTr("✗ This map name is already used. The next free name is filled in."),
+                               no_wheel_data: qsTr("✗ Push the rover a little to wake the wheels, then start again."),
+                               unknown_map: qsTr("✗ The rover does not know this map.") }
+            const why = o && typeof o.reason === "string" ? o.reason : ""
+            _rec._say(refusals[why] || _rec._err(req, errorText), true)
+            if (why === "map_exists") _rec.nameTaken(label)
             // Outcome-unknown (not a refusal): cleared by the next valid status (harness S4c).
             const c = _rec._exitCode(errorText)
             if (c !== 1 && c !== 2) _rec._commsFeedback = true
@@ -376,8 +385,9 @@ Item {
                 _rec.died = false
                 _rec.dir = o.dir
                 _rec.sizeGb = o.size_gb
-                _rec._say(qsTr("✓ Saved %1 GB, %2 min → %3. Build the map on the rover next.")
+                _rec._say(qsTr("✓ Saved %1 GB, %2 min → %3")
                           .arg(o.size_gb.toFixed(1)).arg((o.duration_s / 60).toFixed(1)).arg(o.dir), false)
+                if (o.map_test && o.map_test.ok === false && typeof o.map_test.reason === "string" && o.map_test.stage === undefined) _rec.testNotStarted(o.map_test.reason)
             } else {
                 _rec._say(qsTr("⚠ Recorder stopped, but the save details are missing. Check Saved maps."), true)
             }
@@ -518,7 +528,8 @@ Item {
     }
 
     // ---- saved map viewer (R4) --------------------------------------------------
-    function viewMap(name) {
+    // stillWanted: optional check when the map arrives (automatic opening: the operator may have chosen another).
+    function viewMap(name, stillWanted) {
         if (_getReq !== null || !canMapOps || building || buildMaybe) return
         mapLoadingName = name
         _say(qsTr("Fetching map %1 (a first export can take up to 3 min)…").arg(name), false)
@@ -542,6 +553,7 @@ Item {
                        typeof o.height === "number" && typeof o.resolution === "number" && o.resolution > 0 &&
                        Array.isArray(o.origin) && o.origin.length >= 2 && o.origin.every(function(v) { return typeof v === "number" && isFinite(v) })
             if (!ok) { _rec._say(qsTr("✗ Unexpected map reply."), true); return }
+            if (stillWanted && !stillWanted()) { _rec._say("", false); return }
             _rec.mapView = { name: name, url: "file:///" + o.local_png.replace(/\\/g, "/"),
                              width: o.width, height: o.height, resolution: o.resolution,
                              origin: o.origin, cells: o.cells || null, sha256: o.sha256 }

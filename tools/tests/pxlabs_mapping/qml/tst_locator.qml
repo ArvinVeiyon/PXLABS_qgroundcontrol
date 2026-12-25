@@ -9,7 +9,7 @@ TestCase {
     when: windowShown
     property var loc: null
     QtObject { id: fakeLive; property bool positionFresh: false; property var position: null
-               property bool locFresh: false; property var loc: null }
+               property bool locFresh: false; property var loc: null; property bool fresh: true }
     SignalSpy { id: openSpy; signalName: "openMap" }
     function phase(p, o) {
         const l = { phase: p, reason: "", waitingFor: [], trying: "", map: "", fits: [], auto: true }
@@ -27,7 +27,7 @@ TestCase {
     function init() {
         Pxlabs.reset()
         fakeLive.positionFresh = false; fakeLive.position = null
-        fakeLive.locFresh = false; fakeLive.loc = null
+        fakeLive.locFresh = false; fakeLive.loc = null; fakeLive.fresh = true
         fakeNav.driving = false; fakeNav.possibleMotion = false
         const c = Qt.createComponent("PXLABSLocator.qml")
         verify(c.status === Component.Ready, c.errorString())
@@ -37,6 +37,19 @@ TestCase {
     function cleanup() { if (loc) loc.destroy(); loc = null }
     function open(reply) { loc.wanted = true; Pxlabs.last("loc-status").ok(reply) }
 
+    function test_another_guess_or_no_lidar_sends_nothing() {
+        open(offLine)
+        phase("searching", { guess: { map: "m1", x: 1, y: 2, yaw: 0 } })
+        const seen = loc.guess
+        phase("searching", { guess: { map: "m1", x: 5, y: 2, yaw: 0 } })
+        loc.confirmGuess(seen); loc.confirmGuess(null)
+        compare(n("loc-here"), 0); verify(loc.note.indexOf("changed") >= 0)
+        fakeLive.fresh = false; loc.confirmGuess(loc.guess); compare(n("loc-here"), 0)
+        loc.startPlacing(); loc.placePress(1, 1, 0.1); loc.placeDrag(2, 1, 0.1)
+        verify(!loc.canSendPlace); loc.sendPlace(); compare(n("loc-here"), 0)
+        fakeLive.fresh = true; verify(loc.canSendPlace)
+        loc.mapSha = "other version"; verify(!loc.placing)
+    }
     function test_nothing_is_sent_until_a_view_is_open() { compare(Pxlabs.calls.length, 0); verify(!loc.canPress) }
     function test_after_rover_restart() {                       // the real reply of 2026-12-25 09:01
         open(diedLine)
@@ -135,7 +148,7 @@ TestCase {
         open(on(null)); phase("no_map_match", { guess: g1 })
         compare(loc.guess, g1)
         compare(n("loc-here"), 0)                                             // never by itself
-        loc.confirmGuess(); loc.confirmGuess()
+        loc.confirmGuess(loc.guess); loc.confirmGuess(loc.guess)
         compare(n("loc-here"), 1)
         compare(Pxlabs.last("loc-here").args, ["loc-here", "m1", 1.5, -2, 0.5])
         verify(loc.changing)
@@ -144,7 +157,7 @@ TestCase {
     }
     function test_guess_of_another_map_is_not_shown_here() {
         open(on(null)); phase("no_map_match", { guess: { map: "m2", x: 0, y: 0, yaw: 0 } })
-        compare(loc.guess, null); loc.confirmGuess(); compare(n("loc-here"), 0)
+        compare(loc.guess, null); loc.confirmGuess(loc.guess); compare(n("loc-here"), 0)
         phase("waiting_sensors", { guess: g1 }); compare(loc.guess, g1); verify(!loc.canPlace)
         fakeLive.locFresh = false; compare(loc.guess, null)
     }
@@ -180,10 +193,10 @@ TestCase {
     }
     function test_place_refused_or_not_supported() {
         open(on(null)); phase("no_map_match", { guess: g1 })
-        loc.confirmGuess(); Pxlabs.last("loc-here").fail(2, '{"ok":false,"error":"unknown command \'loc-here\'"}')
+        loc.confirmGuess(loc.guess); Pxlabs.last("loc-here").fail(2, '{"ok":false,"error":"unknown command \'loc-here\'"}')
         Pxlabs.last("loc-status").ok(on(null))
         verify(loc.statusText(null).indexOf("cannot take the place") >= 0, loc.statusText(null))
-        loc.confirmGuess(); Pxlabs.last("loc-here").fail(1, '{"ok":false,"error":"x","reason":"busy"}')
+        loc.confirmGuess(loc.guess); Pxlabs.last("loc-here").fail(1, '{"ok":false,"error":"x","reason":"busy"}')
         Pxlabs.last("loc-status").ok(on(null))
         verify(loc.statusText(null).indexOf("not accepted") >= 0)
         phase("searching"); verify(loc.statusText(null).indexOf("not accepted") >= 0)

@@ -15,9 +15,12 @@
 
 #pragma once
 
+#include <QCryptographicHash>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QObject>
 #include <QString>
+#include <QUrl>
 #include <QVariantMap>
 
 #include "PXLABSCommandBus.h"
@@ -187,10 +190,45 @@ public:
 
     // Mapping drive recording (companion wrapper around ROZ-NAV2 field_record.sh).
     // Each returns one JSON line on stdout. Recording is sensor-only: no motion.
-    Q_INVOKABLE PXLABSRequest* mapRecordStart(const QString& label)
+    // purpose: "" | "map" (the rover makes the map after Stop) | "test" (test drive for the map testMap).
+    Q_INVOKABLE PXLABSRequest* mapRecordStart(const QString& label, const QString& purpose = QString(),
+                                              const QString& testMap = QString())
     {
         // "--label=" form: a label can never be parsed as another option.
-        return _run({_name, QStringLiteral("map-record-start"), QStringLiteral("--label=") + label});
+        QStringList args{_name, QStringLiteral("map-record-start"), QStringLiteral("--label=") + label};
+        if (!purpose.isEmpty()) args << QStringLiteral("--purpose=") + purpose;
+        if (!testMap.isEmpty()) args << QStringLiteral("--name=") + testMap;
+        return _run(args);
+    }
+    // Making a map step by step (companion 2026-12-25). The job runs on the rover; no motion.
+    Q_INVOKABLE PXLABSRequest* mapCreate(const QString& bag, const QString& mapName)
+    {
+        return _run({_name, QStringLiteral("map-create"),
+                     QStringLiteral("--bag=") + bag, QStringLiteral("--map-name=") + mapName});
+    }
+    Q_INVOKABLE PXLABSRequest* mapCreateStatus(bool background = true)
+    {
+        return _run({_name, QStringLiteral("map-create-status")},
+                    background ? PXLABSRequest::Background : PXLABSRequest::Interactive);
+    }
+    Q_INVOKABLE PXLABSRequest* mapCreateStop() { return _run({_name, QStringLiteral("map-create-stop")}); }
+    // Judge a recorded test drive again (its check broke off).
+    Q_INVOKABLE PXLABSRequest* mapTest(const QString& bag, const QString& mapName)
+    {
+        return _run({_name, QStringLiteral("map-test"),
+                     QStringLiteral("--bag=") + bag, QStringLiteral("--map-name=") + mapName});
+    }
+    // Pass value of the test drives in percent (only a warning); 0 = read it.
+    Q_INVOKABLE PXLABSRequest* mapPassRule(int percent = 0)
+    {
+        QStringList args{_name, QStringLiteral("map-pass-rule")};
+        if (percent > 0) args << QStringLiteral("--percent=") + QString::number(percent);
+        return _run(args);
+    }
+    Q_INVOKABLE PXLABSRequest* mapAccept(const QString& name, const QString& json)
+    {
+        return _bus->enqueue({_name, QStringLiteral("map-accept"), QStringLiteral("--name=") + name},
+                             PXLABSRequest::Interactive, json.toUtf8());
     }
     // fast = no topic-rate measurement (companion R1, ~0.5 s); full call takes ~7-8 s while recording.
     Q_INVOKABLE PXLABSRequest* mapRecordStatus(bool background = true, bool fast = false)
@@ -481,6 +519,13 @@ public:
     // Settings passthrough (shares storage with the legacy PXLABSRunner).
     Q_INVOKABLE void setCliPath(const QString& path)    { _bus->setCliPath(path); }
     Q_INVOKABLE void setPythonPath(const QString& path) { _bus->setPythonPath(path); }
+    // SHA-256 (hex) of a local file given as path or file:// URL; "" = not readable.
+    Q_INVOKABLE QString fileSha256(const QString& url) const {
+        QFile f(url.startsWith(QStringLiteral("file:")) ? QUrl(url).toLocalFile() : url);
+        QCryptographicHash h(QCryptographicHash::Sha256);
+        if (!f.open(QIODevice::ReadOnly) || !h.addData(&f)) return QString();
+        return QString::fromLatin1(h.result().toHex());
+    }
     Q_INVOKABLE void abort() {}   // no-op: the queue makes manual aborts unnecessary
 
 signals:

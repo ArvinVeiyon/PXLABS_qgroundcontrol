@@ -128,6 +128,9 @@ Item {
             Item {
                 id:     rightPanel
                 width:  pxIndicators.width + flyViewIndicators.width
+                // [PXLABS] No room for everything: the native indicators (battery, GPS, RC ...) come first,
+                // ours are the ones that go off the edge (scroll the toolbar to reach them).
+                readonly property bool nativeFirst: leftPanel.width + width + (guidedActionConfirm.visible ? guidedActionConfirm.width : 0) > control.width
                 height: parent.height
 
                 Rectangle {
@@ -137,12 +140,13 @@ Item {
 
                 PXLABSIndicators {
                     id: pxIndicators
+                    x:  rightPanel.nativeFirst ? flyViewIndicators.width : 0
                     height: parent.height
                 }
 
                 FlyViewToolBarIndicators {
-                    anchors.left: pxIndicators.right
                     id:     flyViewIndicators
+                    x:      rightPanel.nativeFirst ? 0 : pxIndicators.width
                     height: parent.height
                 }
             }

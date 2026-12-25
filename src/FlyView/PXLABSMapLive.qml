@@ -105,6 +105,7 @@ Item {
                       : qsTr("no live data from the rover"))
         const p = position
         const reason = p.reason.length ? (nav ? nav.reasonText(p.reason) : p.reason) : ""
+        if (p.reason === "not_synchronised") return no(qsTr("connecting to the rover"))   // first 2-3 s of a stream
         if (p.source === "gps") return no(qsTr("rover uses GPS now, not a saved map"))
         if (p.source !== "map") return no(reason || qsTr("position finding is off on the rover"))
         if (p.map !== mapName || !mapName) return no(qsTr("rover uses the map %1").arg(p.map || "?"))
@@ -121,8 +122,13 @@ Item {
         if (m.state === "estimated") return qsTr("Position is only estimated: drive a little in Manual")
         if (m.state !== "matched") return qsTr("Rover position not confirmed: %1").arg(m.problem)
         // The service state comes from another file on the rover: both must agree (Codex 2026-12-25).
-        if (loc !== null && (loc.phase !== "valid" || loc.map !== mapName || (loc.sha.length && loc.sha !== mapSha)))
-            return qsTr("Rover position not confirmed yet (%1)").arg(loc.phase)
+        // Missing evidence blocks, it never passes (Codex review 3).
+        if (!locFresh) return qsTr("Rover position not confirmed: no state from the position service")
+        if (loc.phase !== "valid" || loc.map !== mapName) return qsTr("Rover position not confirmed yet (%1)").arg(loc.phase)
+        if (loc.sha !== mapSha) return qsTr("Rover position not confirmed: the position service does not name this map version")
+        if (position.epoch < 0) return qsTr("Rover position not confirmed: the rover sends no position number")
+        // Without a compared clock the first (possibly late) line would look new.
+        if (isNaN(clockOffsetMax)) return qsTr("Age of the live position not known yet")
         return position.driveValid ? "" : qsTr("Rover does not allow AutoNav with this position yet")
     }
     readonly property int positionEpoch: positionFresh ? position.epoch : -1
@@ -133,7 +139,7 @@ Item {
         const drawn = o.state === "valid" || o.state === "estimated"
         return { source: o.source, state: o.state, map: typeof o.map === "string" ? o.map : "",
                  ref: typeof o.reference_id === "string" ? o.reference_id : "",
-                 epoch: num(o.epoch) ? o.epoch : 0,
+                 epoch: Number.isInteger(o.epoch) && o.epoch >= 0 ? o.epoch : -1,
                  pose: drawn && num(o.x) && num(o.y) && num(o.yaw) ? { x: o.x, y: o.y, yaw: o.yaw } : null,
                  fixAge: num(o.fix_age_s) ? o.fix_age_s : -1, xyError: num(o.xy_error_m) ? o.xy_error_m : -1,
                  driveValid: o.drive_valid === true && o.state === "valid",
@@ -170,6 +176,7 @@ Item {
     property int    _restartMs: 3000
     // Late data: the rover's own time stamp must keep up with the PC clock. The two clocks are not compared
     // directly: the smallest difference seen in this stream is the reference (Codex 2026-12-25).
+    property double clockOffsetMax: NaN          // from the driving status: shows also a first line that is already late
     property real   maxLagMs:   1500
     property int    silentMs:   8000         // no line for this long: connect again
     property int    firstLineMs: 25000       // the first line needs SSH login + ROS start
@@ -227,7 +234,8 @@ Item {
         if (typeof o.t === "number" && isFinite(o.t)) {
             const offset = now - o.t * 1000
             if (isNaN(_minOffset) || offset < _minOffset) _minOffset = offset
-            delayed = offset - _minOffset > maxLagMs
+            const base = isNaN(clockOffsetMax) ? _minOffset : Math.min(_minOffset, clockOffsetMax)
+            delayed = offset - base > maxLagMs
         } else delayed = true               // age unknown: do not show it as live
         if (delayed) {
             if (_lateMs <= 0) _lateMs = now
@@ -298,6 +306,8 @@ Item {
         poseMs = 0
         positionMs = 0
     }
+    // Before an operator action: judge the age of the data now, not at the last timer tick.
+    function recheck() { _now = Pxlabs.monoMs() }
     // A stream that hangs, or stays late, is opened again. Display only: nothing on the rover restarts.
     function _check() {
         _now = Pxlabs.monoMs()

@@ -25,6 +25,7 @@ Rectangle {
 
     required property var recorder
     property var  live:   null          // PXLABSMapLive (shared, owned by MainWindow)
+    property var  create:  null         // PXLABSMapCreate (MainWindow): making a new map
     property var  locator: null         // PXLABSLocator (shared, owned by MainWindow): live position on / off
     property var  nav:    null          // PXLABSNav (shared, owned by MainWindow): rover position on the map
     property var  places: null          // PXLABSPlaces (shared, owned by MainWindow)
@@ -146,7 +147,14 @@ Rectangle {
         if (rc.passed === true)  return qsTr("✓ reloc passed") + (typeof rc.accepted === "number" && typeof rc.total === "number"
                                                                  ? " (" + rc.accepted + "/" + rc.total + ")" : "")
         if (rc.passed === false) return qsTr("✗ reloc failed")
-        return qsTr("reloc: unknown format")
+        return rc.passed === null ? qsTr("not tested") : qsTr("reloc: unknown format")
+    }
+    // With a stage only the stage counts: it goes back to "ready" when the areas change (companion 2026-12-25).
+    function _accepted(m) { return m.stage ? m.stage === "accepted" : !!(m.reloc_check && m.reloc_check.operator_accepted_utc) }
+    function _mapState(m) {
+        if (_accepted(m)) return qsTr("✓ accepted")
+        if (m.stage === "ready") return qsTr("ready to accept")
+        return m.stage ? qsTr("not finished") : _relocText(m.reloc_check)
     }
 
     // ---- header ----------------------------------------------------------------
@@ -271,7 +279,11 @@ Rectangle {
 
                     RowLayout {
                         Layout.fillWidth: true
-                        QGCLabel { text: qsTr("Label"); font.pointSize: _small }
+                        QGCLabel { text: qsTr("Map name"); font.pointSize: _small }
+                        Connections {
+                            target: recorder
+                            function onNameTaken(name) { const n = _root.create ? _root.create.freeName(name) : ""; if (n.length && labelField.text.trim() === name) labelField.text = n }
+                        }
                         QGCTextField {
                             id: labelField
                             Layout.fillWidth: true
@@ -286,11 +298,11 @@ Rectangle {
                         Layout.fillWidth: true
                         QGCButton {
                             Layout.fillWidth: true
-                            text: qsTr("Start mapping")
+                            text: qsTr("Record a new map")
                             enabled: recorder.canStart && labelField.acceptableInput
                             onClicked: QGroundControl.showMessageDialog(_root, qsTr("Start mapping recording"),
-                                qsTr("Start recording sensors for a mapping drive?\n\nThe rover will NOT move by itself. Drive it in Manual by RC:\n• slow speed, gentle arcs, no spins\n• cover each room, pass doorways slowly\n• finish where you started\n• about 15 minutes, ~1 GB per minute"),
-                                Dialog.Yes | Dialog.No, function() { recorder.start(labelField.text.trim()) })
+                                qsTr("Start recording sensors for a mapping drive?\n\nThe rover will NOT move by itself. Drive it in Manual by RC:\n• slow speed, gentle arcs, no spins\n• cover each room, pass doorways slowly\n• finish where you started\n• about 15 minutes, ~1 GB per minute\n\nAfter Stop the rover makes the map by itself."),
+                                Dialog.Yes | Dialog.No, function() { recorder.start(labelField.text.trim(), "map") })
                         }
                         QGCButton {
                             Layout.fillWidth: true
@@ -308,6 +320,144 @@ Rectangle {
                         text: qsTr("Check status")
                         enabled: !recorder.busy
                         onClicked: recorder.refresh(true)
+                    }
+
+                    // ---- New map, step by step (job on the rover) ----
+                    Rectangle {
+                        id: jobCard
+                        readonly property var mc: _root.create
+                        Layout.fillWidth: true
+                        visible: mc !== null && (mc.stage.length > 0 || mc.feedback.length > 0) && recorder.recState !== "recording"
+                        implicitHeight: jobCol.implicitHeight + _pad
+                        color: "#141C2A"; radius: 4
+                        ColumnLayout {
+                            id: jobCol
+                            anchors { left: parent.left; right: parent.right; top: parent.top; margins: _pad * 0.5 }
+                            spacing: _pad * 0.4
+                            QGCLabel {
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                                visible: jobCard.mc !== null && jobCard.mc.mapName.length > 0
+                                text: jobCard.mc ? qsTr("New map: %1").arg(jobCard.mc.mapName) : ""
+                                font.bold: true; font.pointSize: _small
+                            }
+                            Repeater {
+                                model: jobCard.mc && jobCard.mc.step > 0
+                                       ? [qsTr("Record"), qsTr("Build"), qsTr("Blocked areas"), qsTr("Accept")] : []
+                                delegate: QGCLabel {
+                                    readonly property int n: index + 1
+                                    readonly property bool bad: n === jobCard.mc.step && (jobCard.mc.stage === "failed" || jobCard.mc.stage === "stopped")
+                                    text: (n < jobCard.mc.step ? "✓ " : bad ? "✗ " : n === jobCard.mc.step ? "▶ " : "· ") + n + "  " + modelData
+                                    color: n < jobCard.mc.step ? "#7CFFB0" : bad ? "#FF8080" : n === jobCard.mc.step ? "#FFD080" : "#8090A8"
+                                    font.pointSize: _small
+                                }
+                            }
+                            QGCLabel {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                font.pointSize: _small
+                                text: jobCard.mc ? jobCard.mc.stageText() : ""
+                                color: jobCard.mc && jobCard.mc.stage === "failed" ? "#FF8080" : jobCard.mc && jobCard.mc.stage === "accepted" ? "#7CFFB0" : "#FFD080"
+                            }
+                            QGCLabel {
+                                Layout.fillWidth: true
+                                visible: text.length > 0
+                                wrapMode: Text.WordWrap
+                                font.pointSize: _small
+                                text: jobCard.mc ? jobCard.mc.warningText() : ""
+                                color: jobCard.mc && jobCard.mc.warning === "not_tested" ? "#8090A8" : "#FFB020"
+                            }
+                            ProgressBar {
+                                Layout.fillWidth: true
+                                visible: jobCard.mc !== null && jobCard.mc.running
+                                from: 0; to: 1
+                                value: jobCard.mc && jobCard.mc.job && typeof jobCard.mc.job.progress === "number" ? jobCard.mc.job.progress : 0
+                                indeterminate: !(jobCard.mc && jobCard.mc.job && typeof jobCard.mc.job.progress === "number")
+                            }
+                            Repeater {
+                                model: jobCard.mc && jobCard.mc.step >= 4 ? jobCard.mc.tests : []
+                                delegate: QGCLabel {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    font.pointSize: _small
+                                    text: (modelData.passed === true ? "✓ " : "✗ ") + qsTr("Test %1").arg(index + 1)
+                                          + (typeof modelData.accepted === "number" && typeof modelData.total === "number" ? " · " + modelData.accepted + "/" + modelData.total : "")
+                                          + (typeof modelData.start_yaw_diff_deg === "number" ? qsTr(" · started turned %1°").arg(Math.abs(Math.round(modelData.start_yaw_diff_deg))) : "")
+                                          + (modelData.passed !== true && modelData.reason ? " · " + jobCard.mc.reasonText(modelData.reason) : "")
+                                    color: modelData.passed === true ? "#7CFFB0" : "#FF8080"
+                                }
+                            }
+                            QGCButton {
+                                Layout.fillWidth: true
+                                visible: jobCard.mc !== null && jobCard.mc.step >= 3 && !jobCard.mc.pictureOpen
+                                enabled: visible && recorder.canMapOps && !recorder.mapLoading
+                                text: recorder.mapLoading ? qsTr("Opening…") : qsTr("Open this map")
+                                onClicked: recorder.viewMap(jobCard.mc.mapName)
+                            }
+                            QGCButton {
+                                Layout.fillWidth: true
+                                visible: jobCard.mc !== null && jobCard.mc.stage === "needs_zones" && jobCard.mc.pictureOpen
+                                text: qsTr("Mark blocked areas")
+                                onClicked: { _root._section = "zones"; if (_root.zones && !_root.zones.loaded) _root.zones.reload() }
+                            }
+                            QGCButton {
+                                Layout.fillWidth: true
+                                visible: jobCard.mc !== null && jobCard.mc.step >= 4 && !jobCard.mc.running
+                                enabled: visible && jobCard.mc.canTest
+                                text: qsTr("Record a test drive (optional)")
+                                onClicked: QGroundControl.showMessageDialog(_root, qsTr("Test drive"),
+                                    qsTr("Record a test drive on %1?\n\nThe rover will NOT move by itself. Drive it in Manual by RC:\n• start at another place, turned another way\n• drive slowly for 1 to 2 minutes, then press Stop & save\n\nThe result only shows where the rover does not know the map well.").arg(jobCard.mc.mapName),
+                                    Dialog.Yes | Dialog.No, function() { jobCard.mc.startTest() })
+                            }
+                            QGCButton {
+                                Layout.fillWidth: true
+                                visible: jobCard.mc !== null && jobCard.mc.brokenTest !== null
+                                enabled: visible && jobCard.mc.canCheckAgain
+                                text: qsTr("Check again")
+                                onClicked: jobCard.mc.checkAgain()
+                            }
+                            QGCButton {
+                                Layout.fillWidth: true
+                                visible: jobCard.mc !== null && jobCard.mc.stage === "ready" && jobCard.mc.pictureOpen
+                                enabled: visible && jobCard.mc.canAccept
+                                text: qsTr("Accept this map")
+                                onClicked: QGroundControl.showMessageDialog(_root, qsTr("Accept map"),
+                                    qsTr("Accept %1?\n\nThe rover will use it to find its position. Check that the walls are straight, nothing is drawn twice, and all glass is marked. If the map or its blocked areas change later, accept it again.").arg(jobCard.mc.mapName),
+                                    Dialog.Yes | Dialog.No, function() { jobCard.mc.accept() })
+                            }
+                            QGCButton {
+                                Layout.fillWidth: true
+                                visible: jobCard.mc !== null && (jobCard.mc.stage === "failed" || jobCard.mc.stage === "stopped")
+                                enabled: visible && jobCard.mc.canRetry && recorder.canStart
+                                text: qsTr("Try again with the same recording")
+                                onClicked: jobCard.mc.retry()
+                            }
+                            QGCButton {
+                                Layout.fillWidth: true
+                                visible: jobCard.mc !== null && jobCard.mc.running
+                                enabled: visible && !jobCard.mc.busy
+                                text: qsTr("Stop making this map")
+                                onClicked: QGroundControl.showMessageDialog(_root, qsTr("Stop"),
+                                    qsTr("Stop making %1? The recording is kept.").arg(jobCard.mc.mapName),
+                                    Dialog.Yes | Dialog.No, function() { jobCard.mc.stop() })
+                            }
+                            QGCLabel {
+                                Layout.fillWidth: true
+                                visible: text.length > 0
+                                wrapMode: Text.WordWrap
+                                font.pointSize: _small
+                                text: jobCard.mc ? jobCard.mc.acceptHint() : ""
+                                color: "#FFB020"
+                            }
+                            QGCLabel {
+                                Layout.fillWidth: true
+                                visible: jobCard.mc !== null && jobCard.mc.feedback.length > 0
+                                wrapMode: Text.WordWrap
+                                font.pointSize: _small
+                                text: jobCard.mc ? jobCard.mc.feedback : ""
+                                color: jobCard.mc && jobCard.mc.feedbackError ? "#FF9090" : "#C0C8D8"
+                            }
+                        }
                     }
 
                     GridLayout {
@@ -466,12 +616,12 @@ Rectangle {
                                 Layout.fillWidth: true
                                 visible: !recorder.building && !recorder.buildMaybe
                                 text: qsTr("Build map")
-                                enabled: recorder.canMapOps && !recorder.buildBusy && !recorder.mapLoading &&
+                                enabled: _root.create !== null && _root.create.canCommand && recorder.canMapOps && !recorder.buildBusy && !recorder.mapLoading &&
                                          bagField.acceptableInput && mapNameField.acceptableInput && !_root._isTestBag(bagField.text)
                                 onClicked: QGroundControl.showMessageDialog(_root, qsTr("Build map"),
                                     qsTr("Build map \"%1\" from recording\n%2?\n\nThe build runs on the rover (about 3.3 × the drive time). Recording is not possible while it runs.")
                                         .arg(mapNameField.text).arg(bagField.text),
-                                    Dialog.Yes | Dialog.No, function() { recorder.startBuild(bagField.text, mapNameField.text) })
+                                    Dialog.Yes | Dialog.No, function() { _root.create.create(bagField.text, mapNameField.text) })
                             }
                             QGCLabel {
                                 Layout.fillWidth: true
@@ -507,6 +657,37 @@ Rectangle {
                         checked: recorder.mapsAll
                         onClicked: recorder.listMaps(checked)
                     }
+                    // Advanced: share of the pictures a test drive must match (kept on the rover; only a warning)
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: _root.create !== null
+                        QGCLabel {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            font.pointSize: _small
+                            color: "#C0C8D8"
+                            text: _root.create && _root.create.rule ? qsTr("Test drive passes at (%, normal %1)").arg(_root.create.rule["default"]) : qsTr("Test drive pass value")
+                        }
+                        QGCTextField {
+                            id: ruleField
+                            visible: _root.create !== null && _root.create.rule !== null
+                            Layout.preferredWidth: ScreenTools.defaultFontPixelWidth * 6
+                            text: _root.create && _root.create.rule ? String(_root.create.rule.min_percent) : ""
+                            validator: RegularExpressionValidator { regularExpression: /[0-9]{1,3}/ }
+                        }
+                        QGCButton {
+                            text: ruleField.visible ? qsTr("Set") : qsTr("Read")
+                            enabled: _root.create !== null && _root.create._ruleReq === null && (!ruleField.visible || ruleField.acceptableInput)
+                            onClicked: ruleField.visible ? _root.create.setRule(parseInt(ruleField.text)) : _root.create.loadRule()
+                        }
+                    }
+                    QGCLabel {
+                        Layout.fillWidth: true
+                        visible: text.length > 0
+                        wrapMode: Text.WordWrap
+                        font.pointSize: _small
+                        text: _root.create ? _root.create.ruleText : ""
+                    }
                     Repeater {
                         model: recorder.maps.filter(function(m) { return recorder.mapsAll || m.nodes !== 0 })
                         delegate: Rectangle {
@@ -524,13 +705,13 @@ Rectangle {
                                     QGCLabel {
                                         Layout.fillWidth: true
                                         elide: Text.ElideRight
-                                        // Never present a map as usable for localisation until reloc_check passed.
+                                        // The rover uses a map only after the operator's Accept; test results only inform.
                                         text: (typeof modelData.size_mb === "number" ? modelData.size_mb.toFixed(0) + " MB · " : "")
                                               + (typeof modelData.nodes === "number" ? (modelData.nodes === 0 ? qsTr("EMPTY · ") : modelData.nodes + qsTr(" nodes · ")) : "")
                                               + (modelData.modified_utc ? String(modelData.modified_utc).substring(0, 10) + " · " : "")
-                                              + _root._relocText(modelData.reloc_check)
+                                              + _root._mapState(modelData)
                                         color: modelData.nodes === 0 ? "#FF8080"
-                                             : modelData.reloc_check && modelData.reloc_check.passed === true ? "#7CFFB0" : "#8090A8"
+                                             : _root._accepted(modelData) ? "#7CFFB0" : "#8090A8"
                                         font.pointSize: _small
                                     }
                                 }
@@ -1076,6 +1257,24 @@ Rectangle {
                         enabled: _root._placeMode !== "" || _root._drawing
                         cursorShape: enabled ? Qt.CrossCursor : Qt.ArrowCursor
                         onClicked: (m) => _root._mapClick(m.x / _root._mapScale, m.y / _root._mapScale)
+                    }
+                    // Places where the rover often did not know the map (test drives): information only
+                    Repeater {
+                        model: _root.create && _root.create.pictureOpen && _root._originOk ? _root.create.weakSpots : []
+                        delegate: Rectangle {
+                            readonly property var  mv: recorder.mapView
+                            readonly property real perM: mv ? _root._mapScale / mv.resolution : 0
+                            width: Math.max(14, perM * 0.6); height: width; radius: width / 2
+                            color: "#40FFB020"; border.color: "#FFB020"; border.width: 2
+                            x: mv ? (modelData.x - mv.origin[0]) * perM - width / 2 : 0
+                            y: mv ? mv.height * _root._mapScale - (modelData.y - mv.origin[1]) * perM - height / 2 : 0
+                            QGCLabel {
+                                anchors { left: parent.right; leftMargin: 3; verticalCenter: parent.verticalCenter }
+                                text: typeof modelData.missed === "number" && typeof modelData.seen === "number"
+                                      ? qsTr("lost %1 of %2").arg(modelData.missed).arg(modelData.seen) : ""
+                                color: "#FFB020"; font.pointSize: _small
+                            }
+                        }
                     }
                     PXLABSZoneCanvas {
                         anchors.fill: parent

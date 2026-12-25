@@ -310,18 +310,50 @@ class Nav(unittest.TestCase):
 
     def test_start_guard(self):
         import json
-        rc, seen = self._call(["nav-start"], b'{"plan_id":"p-1","stop_seq":4}')
-        self.assertEqual((rc, json.loads(seen[0][1])), (0, {"plan_id": "p-1", "stop_seq": 4}))
-        for bad in [b'{}', b'', b'{"plan_id":"a"}', b'{"stop_seq":1}', b'{"plan_id":5,"stop_seq":1}', b'{"stop_seq":"4"}', b'{"stop_seq":true}', b'{"x":1}', b'[]', b'junk']:
+        good = {"plan_id": "p-1", "stop_seq": 4, "epoch": 841946631, "sha256": "ab" * 32}
+        rc, seen = self._call(["nav-start"], json.dumps(good).encode())
+        self.assertEqual((rc, json.loads(seen[0][1])), (0, good))
+        bads = [b'{}', b'', b'[]', b'junk']
+        for k in good: bads.append(json.dumps({x: v for x, v in good.items() if x != k}).encode())
+        for k, v in [("plan_id", 5), ("stop_seq", "4"), ("stop_seq", True), ("epoch", -1), ("epoch", 1.5), ("epoch", True),
+                     ("sha256", ""), ("sha256", "AB" * 32), ("sha256", "ab" * 31), ("x", 1)]:
+            bads.append(json.dumps({**good, k: v}).encode())
+        for bad in bads:
             rc, seen = self._call(["nav-start"], bad)
             self.assertEqual((rc, seen), (2, []), bad)
 
+    def test_map_create_and_accept(self):
+        import json
+        M = "/home/roz/bin/rover-map "
+        for argv, stdin, want in [
+                (["map-create", "--bag=20261225_1_x", "--map-name=House_2"], b"", "map-create 20261225_1_x House_2"),
+                (["map-create-status"], b"", "map-create-status"),
+                (["map-create-status", "--name=House"], b"", "map-create-status House"),
+                (["map-create-stop"], b"", "map-create-stop"),
+                (["map-accept", "--name=House"], json.dumps({"sha256": "ab" * 32, "zones_id": "z-1"}).encode(), "map-accept House"),
+                (["map-test", "--bag=t_1", "--map-name=House"], b"", "map-test t_1 House"),
+                (["map-pass-rule"], b"", "pass-rule"),
+                (["map-pass-rule", "--percent=70"], b"", "pass-rule 70"),
+                (["map-accept", "--name=House"], json.dumps({"sha256": "ab" * 32}).encode(), "map-accept House"),
+                (["map-record-start", "--label=House", "--purpose=map"], b"", "record-start House --purpose map"),
+                (["map-record-start", "--label=t1", "--purpose=test", "--name=House"], b"", "record-start t1 --purpose test --map House"),
+                (["map-record-start", "--label=t1"], b"", "record-start t1")]:
+            rc, seen = self._call(argv, stdin)
+            self.assertEqual((rc, seen[0][0]), (0, M + want))
+        for argv, stdin in [(["map-pass-rule", "--percent=49"], b""), (["map-pass-rule", "--percent=7x"], b""), (["map-test", "--bag=t"], b""),
+                            (["map-create", "--bag=../x", "--map-name=a"], b""), (["map-create", "--bag=x", "--map-name=a b"], b""),
+                            (["map-accept", "--name=House"], b"{}"), (["map-accept", "--name=House"], json.dumps({"sha256": "ab" * 32, "zones_id": "a b"}).encode()), (["map-accept", "--name="], json.dumps({"sha256": "ab" * 32}).encode()),
+                            (["map-record-start", "--label=t1", "--purpose=test"], b""),
+                            (["map-record-start", "--label=t1", "--purpose=map", "--name=House"], b"")]:
+            rc, seen = self._call(argv, stdin)
+            self.assertEqual((rc, seen), (2, []), argv)
+
     def test_ssh_failure_is_unknown_exit4(self):
-        rc, _ = self._call(["nav-start"], b'{"plan_id":"a","stop_seq":1}', result=(False, "", "SSH error: timed out", None))
+        rc, _ = self._call(["nav-start"], b'{"plan_id":"a","stop_seq":1,"epoch":1,"sha256":"' + b"ab" * 32 + b'"}', result=(False, "", "SSH error: timed out", None))
         self.assertEqual(rc, cli.MAP_EXIT_SSH)
 
     def test_refusal_passes_exit1(self):
-        rc, _ = self._call(["nav-start"], b'{"plan_id":"a","stop_seq":1}', result=(False, '{"ok":false,"error":"refused","reason":"not_armed"}', "", 1))
+        rc, _ = self._call(["nav-start"], b'{"plan_id":"a","stop_seq":1,"epoch":1,"sha256":"' + b"ab" * 32 + b'"}', result=(False, '{"ok":false,"error":"refused","reason":"not_armed"}', "", 1))
         self.assertEqual(rc, 1)
 
     def test_missions_get_put(self):
@@ -332,88 +364,14 @@ class Nav(unittest.TestCase):
         rc, seen = self._call(["map-missions-put", "--name=m1"], b'{"map":"other","missions":[]}')
         self.assertEqual((rc, seen), (2, []))
 
-    def test_watch_remote_loop_is_heartbeat_gated(self):
-        r = cli.NAV_WATCH_REMOTE
-        self.assertTrue(r.startswith("bash -c "))
-        self.assertIn("read -r -t 2 hb", r)       # ends ~2 s after the last heartbeat
-        self.assertIn('{"hb":"%s"}', r)           # echoes the newest beat id before each status
-        self.assertIn("read -r -t 0.05", r)       # drains a backlog: a dead G-Control cannot keep it alive
-        self.assertIn("/home/roz/bin/rover-map nav-status", r)
+    def test_watch_uses_the_rovers_own_status(self):
         with patch.object(sys, "argv", ["cli", "companion", "nav-watch"]), \
              patch.object(cli, "ssh_stream_heartbeat", return_value=0) as sh, \
              patch.object(cli, "get_password", return_value="pw"), \
              patch.object(cli, "load_config", return_value=cli._default_config()), \
              patch.object(cli, "pick_companion_host", return_value=("127.0.0.1", "2222")):
             self.assertEqual(cli.main(), 0)
-        self.assertEqual(sh.call_args[0][4], r)
-
-
-class NavWatchPrefer(unittest.TestCase):
-    """The rover's own nav-watch is used only if its answers carry the beat id."""
-    def _run(self, native, beats=5, tail=0.0):
-        import io, os, threading, time as _t
-        cmds, out = [], io.StringIO()
-        class Chan:
-            def __init__(s): s.q = []; s.cmd = None; s.done = False
-            def exec_command(s, c):
-                s.cmd = c; cmds.append(c)
-                s.done = native is None and c == cli.NAV_WATCH_NATIVE
-            def sendall(s, b):
-                if s.done: raise OSError("Socket is closed")
-                hb = b.decode().strip()
-                if s.cmd == cli.NAV_WATCH_NATIVE:
-                    if native: s.q.append((native % hb).encode() + b"\n")
-                else:
-                    s.q.append(('{"hb":"%s"}\n{"ok":true,"state":"old"}\n' % hb).encode())
-            def recv_ready(s): return bool(s.q)
-            def recv(s, n): return s.q.pop(0)
-            def recv_stderr_ready(s): return False
-            def exit_status_ready(s): return s.done
-            def recv_exit_status(s): return 2
-            def close(s): pass
-        class Tr:
-            def set_keepalive(s, n): pass
-            def open_session(s, timeout=None): return Chan()
-            def is_active(s): return True
-        class Cli:
-            def connect(s, *a, **k): pass
-            def get_transport(s): return Tr()
-            def close(s): pass
-        r, w = os.pipe(); rf = os.fdopen(r); wf = os.fdopen(w, "w")
-        def feed():
-            for i in range(1, beats + 1): wf.write("%d\n" % i); wf.flush(); _t.sleep(0.15)
-            _t.sleep(tail)
-            wf.close()
-        threading.Thread(target=feed, daemon=True).start()
-        with patch.object(cli, "_trusted_client", return_value=Cli()), patch.object(sys, "stdin", rf), patch.object(sys, "stdout", out):
-            rc = cli.ssh_stream_heartbeat("h", 22, "u", "p", cli.NAV_WATCH_REMOTE, prefer=cli.NAV_WATCH_NATIVE)
-        return rc, cmds, out.getvalue()
-
-    BOTH = [cli.NAV_WATCH_REMOTE, cli.NAV_WATCH_NATIVE]       # the proven way always starts first
-
-    def test_native_with_beat_id_takes_over(self):
-        rc, cmds, out = self._run('{"ok":true,"state":"new","hb":"%s"}', beats=8)
-        self.assertEqual((rc, cmds), (0, self.BOTH))
-        self.assertTrue(out.startswith('{"hb":"1"}'))
-        self.assertGreaterEqual(out.count('"new"'), 4)
-        self.assertLessEqual(out.count('"old"'), 3)
-        self.assertGreater(out.rindex('"new"'), out.rindex('"old"'))
-    def test_native_without_beat_id_is_never_shown(self):
-        for line in ['{"ok":true,"state":"new","x":"%s"}', '{"ok":false,"error":"%s"}', 'text %s', '{"ok":true,"state":"new","hb":""}%.0s']:
-            rc, cmds, out = self._run(line)
-            self.assertEqual(cmds, self.BOTH)
-            self.assertNotIn('"new"', out); self.assertNotIn("error", out); self.assertNotIn("text", out)
-            self.assertEqual(out.count('"old"'), 5)           # not one answer of the proven way is lost
-    def test_one_probe_beat_is_answered(self):
-        # G-Control sends one beat and waits for its answer (broken on the real rover, 2026-12-25).
-        for native in ['{"ok":true,"state":"new","x":"%s"}', '{"ok":true,"state":"new","hb":"%s"}', None]:
-            rc, cmds, out = self._run(native, beats=1, tail=0.5)
-            self.assertTrue(out.startswith('{"hb":"1"}\n{"ok":true,"state":"old"}\n'), out)
-            self.assertEqual(out.count('"old"'), 1)
-    def test_rover_without_nav_watch(self):
-        rc, cmds, out = self._run(None)
-        self.assertEqual(cmds, self.BOTH)
-        self.assertEqual(out.count('"old"'), 5)
+        self.assertEqual(sh.call_args[0][4], "/home/roz/bin/rover-map nav-watch")
 
 
 class NavWatchHeartbeat(unittest.TestCase):
@@ -449,9 +407,9 @@ class NavWatchHeartbeat(unittest.TestCase):
         return rc, [(t - t0, b) for t, b in sent]
 
     def test_forwards_each_beat_once_and_nothing_on_its_own(self):
-        rc, sent = self._run(["1", "2", "3"], 0.4, 2.0)
+        rc, sent = self._run(["1:", "2:1", "3:2"], 0.4, 2.0)
         self.assertEqual(rc, 0)
-        self.assertEqual([b for _, b in sent], [b"1\n", b"2\n", b"3\n"])
+        self.assertEqual([b for _, b in sent], [b"1:\n", b"2:1\n", b"3:2\n"])
         self.assertLess(max(t for t, _ in sent), 1.5)         # nothing after the last beat
 
     def test_no_stdin_no_beat(self):
@@ -459,11 +417,16 @@ class NavWatchHeartbeat(unittest.TestCase):
         self.assertEqual((rc, sent), (0, []))
 
     def test_slow_connect_sends_only_newest_queued_beat(self):
-        rc, sent = self._run(["1", "2", "3", "4"], 0.1, 1.0, connect_delay=1.0)
-        self.assertEqual([b for _, b in sent], [b"4\n"])
+        rc, sent = self._run(["1:", "2:", "3:", "4:1"], 0.1, 1.0, connect_delay=1.0)
+        self.assertEqual([b for _, b in sent], [b"4:1\n"])
+
+    def test_old_beat_is_dropped(self):
+        with patch.object(cli, "NAV_BEAT_MAX_AGE_S", 0.3):
+            rc, sent = self._run(["1:"], 0.1, 1.5, connect_delay=0.8)
+        self.assertEqual(sent, [])
 
     def test_junk_lines_not_forwarded(self):
-        rc, sent = self._run(["hb", "1;reboot", "12345678901234"], 0.1, 0.5)
+        rc, sent = self._run(["hb", "1", "1:2;reboot", ":1", "12345678901234:"], 0.1, 0.5)
         self.assertEqual(sent, [])
 
 

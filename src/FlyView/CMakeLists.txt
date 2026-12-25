@@ -27,6 +27,7 @@ qt_add_qml_module(FlyViewModule
         FlyViewCustomLayer.qml
         PXLABSIndoorView.qml
         PXLABSMappingHud.qml
+        PXLABSMapCreate.qml
         PXLABSMapLive.qml
         PXLABSLocator.qml
         PXLABSPlaceRover.qml
@@ -41,6 +42,7 @@ qt_add_qml_module(FlyViewModule
         PXLABSRouteCanvas.qml
         PXLABSMappingRecorder.qml
         PXLABSNav.qml
+        PXLABSNavStop.qml
         FlyViewInsetViewer.qml
         FlyViewInstrumentPanel.qml
         FlyViewGripperButton.qml

@@ -29,6 +29,8 @@ Item {
     // State
     // -----------------------------------------------------------------------
     property bool   _panelInitDone:   false
+    // While QGC asks to confirm a guided action (slider), our movable panels step aside: never over it.
+    readonly property bool _guidedUp: globals.guidedControllerFlyView ? globals.guidedControllerFlyView.guidedUIVisible === true : false
     property bool   _rightPanelOpen:  false
     // WFB mode: "standalone" | "cluster" | "" — never persisted, always fetched fresh
     property string _wfbMode:        ""
@@ -323,6 +325,7 @@ Item {
     Rectangle {
         id:     rightPanel
         z:      10
+        visible: !_root._guidedUp
         x:      0          // managed by _restoreRpLayout
         y:      0          // managed by _restoreRpLayout
         width:  _rightPanelOpen ? _rpContentW + _tabW : _tabW
@@ -799,6 +802,7 @@ Item {
     Rectangle {
         id:      cameraPanel
         z:       5
+        visible: !_root._guidedUp
         width:   _camW
         height:  camPanelCol.implicitHeight + _pad * 2
         color:   Qt.rgba(0.04, 0.06, 0.10, 0.88)
@@ -935,30 +939,13 @@ Item {
         }
     }
 
-    // PXLABS: AutoNav STOP, always reachable while the rover drives or its state is unknown,
-    // whatever map view (PiP, outdoor, no saved map) is shown (Codex R14-3). Plan kept.
-    Rectangle {
-        id: pxlabsNavStop
-        readonly property var nav: mainWindow.autoNav
-        visible: nav && nav.showStop
-        z: 7
+    // PXLABS: AutoNav STOP (Indoor and Plan view have their own, MainWindow)
+    PXLABSNavStop {
+        nav: mainWindow.autoNav
+        z: 11                               // above the System Control and camera panels
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: (parentToolInsets ? parentToolInsets.bottomEdgeCenterInset : 0) + ScreenTools.defaultFontPixelHeight * 0.5
-        width: ScreenTools.defaultFontPixelWidth * 26
-        height: ScreenTools.defaultFontPixelHeight * 2.6
-        radius: ScreenTools.defaultFontPixelHeight * 0.4
-        color: navStopMa.pressed ? "#8E1B1B" : "#C62828"
-        border.color: "white"
-        border.width: 2
-        QGCLabel {
-            anchors.centerIn: parent
-            text: pxlabsNavStop.nav && pxlabsNavStop.nav.stopping ? qsTr("■ AutoNav STOP (sent)")
-                : pxlabsNavStop.nav && pxlabsNavStop.nav.motionUnknown ? qsTr("■ AutoNav STOP (no status)") : qsTr("■ AutoNav STOP")
-            font.bold: true
-            color: "white"
-        }
-        MouseArea { id: navStopMa; anchors.fill: parent; onClicked: pxlabsNavStop.nav.stop() }
     }
 
     // PXLABS: mapping mini window (drive with FPV video, see the recording)

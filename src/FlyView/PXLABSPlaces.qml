@@ -56,6 +56,7 @@ Item {
     // Edits not confirmed by the rover, kept per map across map switches (Codex R12B):
     // {mapName: {list, sha}}. Offered back with restoreUnsaved() when that map is open again.
     property var    _unsaved: ({})
+    readonly property bool hasUnsaved: dirty || Object.keys(_unsaved).length > 0
     readonly property int unsavedCount: loaded && _unsaved[mapName] ? _unsaved[mapName].list.length : -1
     function _keepUnsaved(name, list, sha) { const u = Object.assign({}, _unsaved); u[name] = { list: list, sha: sha }; _unsaved = u }
     function _dropUnsaved(name) { if (!_unsaved[name]) return; const u = Object.assign({}, _unsaved); delete u[name]; _unsaved = u }

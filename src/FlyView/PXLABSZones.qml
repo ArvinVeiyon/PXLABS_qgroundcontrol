@@ -3,6 +3,7 @@
  * PXLABS G-Control: blocked areas (glass, drop-offs, no-go) of a saved map.
  *
  * rover-map zones-get / zones-put <map> (companion contract 2026-12-25, final):
+ *   get: "sha256" = present picture, "zones_sha256" / "other_image" = the picture they were drawn on.
  *   {"sha256", "zones": [{"id", "name", "polygon": [[x, y], ...]}], "no_glass": bool}
  * Polygon in map metres, 3-50 points, open (last point not equal to the first), not
  * self-crossing. An empty list needs no_glass = true. Put replaces the whole set.
@@ -29,20 +30,22 @@ Item {
     property string mapName: ""
     property string mapSha:  ""
     property var    zones:   []              // [{id, name, polygon: [[x, y], ...]}]
+    property var    bounds:  null            // {x0, y0, x1, y1} of the map picture, metres; null = unknown
     property bool   noGlass: false           // operator: "no glass or drop-off in this place"
+    property string zonesId: ""              // the rover's name for exactly the saved set shown; "" = not reported
     property bool   loaded:  false           // valid set of this map read in this session
     property bool   loading: false
     property bool   saving:  false
     property bool   dirty:   false
-    property string storedSha: ""
+    property bool   otherImage: false        // the areas were drawn on another picture of this map: a draft only
     property string feedback: ""
     property bool   feedbackError: false
     property string badZone: ""              // id the rover refused
     property var    draft:   null            // points of the area being drawn, or null
     readonly property int  maxPoints: 50
-    readonly property int  maxZones:  100
+    readonly property int  maxZones:  50
     readonly property bool canEdit: loaded && !loading && !saving && mapSha.length > 0
-    readonly property bool shaMismatch: loaded && storedSha.length > 0 && storedSha !== mapSha
+    readonly property bool shaMismatch: loaded && otherImage
     readonly property bool canSave: canEdit && draft === null && (dirty || shaMismatch) && (zones.length > 0 || noGlass)
 
     property var _req:  null
@@ -55,7 +58,7 @@ Item {
         for (let i = l.length - 1; i >= 0; --i) { try { const o = JSON.parse(l[i]); if (o && typeof o === "object") return o } catch (e) { } }
         return null
     }
-    function _num(v) { return typeof v === "number" && isFinite(v) }
+    function _num(v) { return typeof v === "number" && isFinite(v) && Math.abs(v) < 100000 }
 
     // ---- geometry ----------------------------------------------------------
     function _side(a, b, c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) }
@@ -92,20 +95,45 @@ Item {
     function _key() { return mapName + "|" + mapSha }
     function open(name, sha) {
         if (name === mapName && (sha || "") === mapSha && loaded) return
-        if (dirty && loaded) { const k = Object.assign({}, _kept); k[_key()] = { zones: zones, noGlass: noGlass }; _kept = k }
+        const d = draft !== null && draft.length > 0 ? draft : null
+        if (loaded && (dirty || d !== null)) {
+            const k = Object.assign({}, _kept); k[_key()] = { zones: zones, noGlass: noGlass, draft: d, dirty: dirty }; _kept = k
+        }
         _gen++
         _req = null
         mapName = name || ""; mapSha = sha || ""
-        zones = []; noGlass = false; loaded = false; loading = false; saving = false; dirty = false
-        storedSha = ""; badZone = ""; draft = null
+        zones = []; zonesId = ""; noGlass = false; loaded = false; loading = false; saving = false; dirty = false
+        otherImage = false; badZone = ""; draft = null
         _say("", false)
     }
+    readonly property bool hasUnsaved: dirty || (draft !== null && draft.length > 0) || Object.keys(_kept).length > 0
     readonly property bool hasKept: loaded && _kept[mapName + "|" + mapSha] !== undefined
     function restoreKept() {
         const u = _kept[_key()]
         if (!u || !canEdit) return
-        const k = Object.assign({}, _kept); delete k[_key()]; _kept = k
-        zones = u.zones; noGlass = u.noGlass; dirty = true
+        // Nothing may be dropped (Codex reviews 3 and full): areas drawn since then stay, two versions of one
+        // area are both kept, and with no room for all of them nothing is changed.
+        let list = zones
+        if (u.dirty) {
+            const now = {}
+            zones.forEach(function(z) { now[z.id] = z })
+            const back = u.zones.filter(function(z) { return !now[z.id] || JSON.stringify(now[z.id]) !== JSON.stringify(z) })
+                                .map(function(z, i) { return !now[z.id] ? z : { id: "z" + Date.now().toString(36) + "r" + i, name: z.name, polygon: z.polygon } })
+            list = back.concat(zones)
+            if (list.length > maxZones) { _say(qsTr("No room for all areas (at most %1): delete some first. Nothing changed.").arg(maxZones), true); return }
+        }
+        const k = Object.assign({}, _kept), both = u.draft && draft !== null && draft.length > 0
+        if (both) k[_key()] = { zones: [], noGlass: false, draft: u.draft, dirty: false }     // finish the open one first
+        else delete k[_key()]
+        _kept = k
+        if (u.dirty) {
+            zones = list
+            noGlass = zones.length === 0 && u.noGlass
+            dirty = true
+        }
+        if (u.draft && !both) draft = u.draft
+        if (both && !u.dirty) { _say(qsTr("Finish the area you are drawing first."), true); return }
+        if (!u.dirty) { _say(qsTr("Your unfinished area is back: press Finish or go on drawing."), false); return }
         _say(qsTr("Restored. Press Save to store them on the rover."), false)
     }
     function reload() {
@@ -118,13 +146,15 @@ Item {
             if (!end()) return
             const o = _json(r.output)
             if (!o || o.ok !== true || o.map !== name || !Array.isArray(o.zones)) { _say(qsTr("✗ Unexpected reply: blocked areas not loaded."), true); return }
+            if (o.sha256 !== mapSha) { _say(qsTr("✗ This map picture is not the rover's present one: open the map again (Maps → View)."), true); return }
             const ids = {}
-            if (!o.zones.every(function(z) { if (!_validZone(z) || ids[z.id]) return false; ids[z.id] = true; return true })) {
+            if (o.zones.length > maxZones || !o.zones.every(function(z) { if (!_validZone(z) || ids[z.id]) return false; ids[z.id] = true; return true })) {
                 _say(qsTr("✗ The rover's list of blocked areas has a bad entry: read-only, nothing is changed."), true); return
             }
             zones = o.zones.map(function(z) { return { id: z.id, name: z.name, polygon: z.polygon } })
             noGlass = o.no_glass === true
-            storedSha = typeof o.sha256 === "string" ? o.sha256 : ""
+            zonesId = typeof o.zones_id === "string" ? o.zones_id : ""
+            otherImage = o.other_image === true || (zones.length > 0 && o.zones_sha256 !== mapSha)
             loaded = true
             _say("", false)
         })
@@ -136,6 +166,10 @@ Item {
         const texts = { bad_polygon: qsTr("The rover refused the shape of an area."), duplicate_id: qsTr("Two areas have the same id."),
                         zone_on_cleaned_cell: qsTr("An area covers floor the rover has already driven over: check it."),
                         sha_mismatch: qsTr("The map changed on the rover: open it again (Maps → View)."),
+                        no_glass_needed: qsTr("Mark an area, or confirm that there is nothing to block."),
+                        navigation_running: qsTr("The rover is navigating: stop it first."),
+                        map_not_exported: qsTr("Open the map first (Maps → View)."),
+                        zones_unreadable: qsTr("The areas stored on the rover cannot be read."),
                         unknown_map: qsTr("The rover does not know this map.") }
         if (o && o.reason && texts[o.reason]) return "✗ " + texts[o.reason]
         if (t.indexOf("usage") >= 0 || t.indexOf("unknown command") >= 0) return qsTr("✗ The rover software does not support blocked areas yet.")
@@ -149,6 +183,7 @@ Item {
     function startDraft() { if (!canEdit) return; if (zones.length >= maxZones) { _say(qsTr("Too many areas."), true); return } draft = [] }
     function addPoint(x, y) {
         if (draft === null || !_num(x) || !_num(y)) return
+        if (bounds && (x < bounds.x0 || x > bounds.x1 || y < bounds.y0 || y > bounds.y1)) { _say(qsTr("That point is beside the map."), true); return }
         if (draft.length >= maxPoints) { _say(qsTr("An area can have at most %1 corners.").arg(maxPoints), true); return }
         draft = draft.concat([[Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000]])
     }
@@ -180,7 +215,7 @@ Item {
     // ---- save ----------------------------------------------------------------
     function save() {
         if (!canSave || _req !== null) return
-        const gen = _gen, sha = mapSha, list = zones, ng = zones.length === 0 && noGlass
+        const gen = _gen, name = mapName, sha = mapSha, list = zones, ng = zones.length === 0 && noGlass
         const r = Pxlabs.companion.mapZonesPut(mapName, JSON.stringify({ sha256: sha, zones: list, no_glass: ng }))
         _req = r; saving = true; badZone = ""
         _say(qsTr("Saving on the rover…"), false)
@@ -189,7 +224,11 @@ Item {
             if (!end()) return
             const o = _json(r.output)
             if (!o || o.ok !== true) { _say(o ? _why(r, "") : qsTr("✗ No clear answer: NOT confirmed as saved. Save again."), true); return }
-            dirty = false; storedSha = sha
+            if (o.map !== name || o.sha256 !== sha) {
+                _say(qsTr("✗ The rover answered for another map: NOT confirmed as saved."), true); return
+            }
+            dirty = false; otherImage = false
+            zonesId = typeof o.zones_id === "string" ? o.zones_id : ""
             _say(qsTr("✓ Saved on the rover."), false)
         })
         r.failed.connect(function(err) {

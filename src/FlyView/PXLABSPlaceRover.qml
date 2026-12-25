@@ -34,6 +34,14 @@ Item {
     function _mx(sx) { return (sx - ox) / _k + mapView.origin[0] }
     function _my(sy) { return mapView.origin[1] + mapView.height * mapView.resolution - (sy - oy) / _k }
 
+    function _onMap(sx, sy) { return sx >= ox && sy >= oy && sx <= ox + mapView.width * pxScale && sy <= oy + mapView.height * pxScale }
+    readonly property bool _poseSeen: {
+        if (_pose === null || !mapView) return false
+        const sx = ox + (_pose.x - mapView.origin[0]) * _k, sy = oy + mapView.height * pxScale - (_pose.y - mapView.origin[1]) * _k
+        return _onMap(sx, sy) && sx >= 0 && sy >= 0 && sx <= width && sy <= height
+    }
+    property var _pressedGuess: null
+
     on_PoseChanged:  canvas.requestPaint()
     onOxChanged:     canvas.requestPaint()
     onOyChanged:     canvas.requestPaint()
@@ -82,7 +90,10 @@ Item {
         enabled: _pr._placing
         cursorShape: Qt.CrossCursor
         preventStealing: true
-        onPressed:         (m) => _pr.locator.placePress(_pr._mx(m.x), _pr._my(m.y), 20 / _pr._k)
+        onPressed:         (m) => {
+            if (!_pr._onMap(m.x, m.y)) { m.accepted = false; return }       // beside the map picture
+            _pr.locator.placePress(_pr._mx(m.x), _pr._my(m.y), 20 / _pr._k)
+        }
         onPositionChanged: (m) => { if (pressed) _pr.locator.placeDrag(_pr._mx(m.x), _pr._my(m.y), 12 / _pr._k) }
     }
 
@@ -115,9 +126,10 @@ Item {
                 Layout.alignment: Qt.AlignHCenter
                 QGCButton {
                     visible: _pr._ready && !_pr.locator.placing && _pr.locator.guess !== null
-                    enabled: visible && _pr.locator.canPlace
+                    enabled: visible && _pr.locator.canPlace && _pr.locator._scanSeen && _pr._poseSeen
                     text: qsTr("Yes, the rover is here")
-                    onClicked: _pr.locator.confirmGuess()
+                    onPressed: _pr._pressedGuess = _pr.locator.guess
+                    onClicked: _pr.locator.confirmGuess(_pr._pressedGuess)
                 }
                 QGCButton {
                     visible: _pr._ready && !_pr.locator.placing
@@ -127,7 +139,7 @@ Item {
                 }
                 QGCButton {
                     visible: _pr._placing
-                    enabled: visible && _pr.locator.canSendPlace
+                    enabled: visible && _pr.locator.canSendPlace && _pr._poseSeen
                     text: qsTr("The rover is here")
                     onClicked: _pr.locator.sendPlace()
                 }

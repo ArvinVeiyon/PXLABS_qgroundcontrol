@@ -13,7 +13,7 @@ TestCase {
         Pxlabs.reset()
         const c = Qt.createComponent("PXLABSMapLive.qml")
         verify(c.status === Component.Ready, c.errorString())
-        live = c.createObject(tc, { _restartMs: 50 })
+        live = c.createObject(tc, { _restartMs: 50, clockOffsetMax: 1e15 })     // a clock was compared; it sets no limit here
     }
     function cleanup() { if (live) live.destroy(); live = null }
 
@@ -191,12 +191,13 @@ TestCase {
     }
 
     // ---- position line (draft contract 2026-12-25) -------------------------------
-    function pos(o) {
+    function pos(o, t) {
         const p = { source: "map", state: "valid", map: "house", reference_id: "aa", epoch: 1, x: 1.5, y: -2, yaw: 0.3,
                     fix_age_s: 0.5, xy_error_m: 0.05, drive_valid: true, reason: null }
         for (const k in o) p[k] = o[k]
         live.wanted = true
-        Pxlabs.streams[Pxlabs.streams.length - 1].line(JSON.stringify({ t: 1, pose: null, scan: null, rec: false, position: p }))
+        Pxlabs.streams[Pxlabs.streams.length - 1].line(JSON.stringify({ t: t || 1, pose: null, scan: null, rec: false, position: p,
+            loc: { phase: "valid", map: "house", sha256: "aa" } }))
     }
     function test_position_shown_only_on_the_exact_map() {
         pos({})
@@ -209,6 +210,7 @@ TestCase {
         compare(live.onMap("house", "aa", null).pose, null)
         pos({})
         compare(live.driveProblem("house", "aa", null), "")
+        live.clockOffsetMax = NaN; verify(live.driveProblem("house", "aa", null).length > 0); live.clockOffsetMax = 1e15   // age unknown
         verify(live.driveProblem("house", "bb", null).length > 0)
         pos({ map: "" })
         compare(live.onMap("house", "aa", null).pose, null)      // no map name
@@ -273,6 +275,15 @@ TestCase {
         send(1000)                                                   // caught up
         verify(live.positionFresh)
     }
+    function test_first_line_already_late() {
+        live.clockOffsetMax = Date.now() - 1000 * 1000               // rover clock 1000 s = now
+        pos({}, 990); verify(live.delayed && !live.positionFresh)
+        pos({}, 1000); verify(live.positionFresh)
+    }
+    function test_connecting_is_not_an_alarm() {
+        pos({ state: "invalid", reason: "not_synchronised" })
+        verify(live.onMap("house", "aa", null).problem.indexOf("connecting") >= 0)
+    }
     function test_silent_or_late_stream_is_opened_again() {
         live._restartMs = 50
         pos({})
@@ -287,13 +298,18 @@ TestCase {
         tryVerify(function() { return Pxlabs.streams.length === n + 1 }, 1000)
     }
     function test_start_needs_both_rover_states_to_agree() {
-        pos({}); compare(live.driveProblem("house", "aa", null), "")         // old companion: no loc
+        pos({}); compare(live.driveProblem("house", "aa", null), "")
+        pos({ epoch: undefined }); verify(live.driveProblem("house", "aa", null).length > 0)
+        pos({ epoch: 1.5 });       verify(live.driveProblem("house", "aa", null).length > 0)
+        pos({}); live.locMs = 0;   verify(live.driveProblem("house", "aa", null).length > 0)      // no service state
+        pos({})
         const l = function(o) { const b = { phase: "valid", reason: "", waitingFor: [], trying: "", map: "house", sha: "aa", fits: [], auto: true }
                                 for (const k in o) b[k] = o[k]; live.loc = b; return live.driveProblem("house", "aa", null) }
         compare(l({}), "")
         verify(l({ phase: "lost" }).length > 0)
         verify(l({ map: "other" }).length > 0)
         verify(l({ sha: "bb" }).length > 0)
+        verify(l({ sha: "" }).length > 0)
     }
     function test_guess_is_read_or_ignored() {
         const g = { map: "house", x: 1, y: -2, yaw: 0.5 }

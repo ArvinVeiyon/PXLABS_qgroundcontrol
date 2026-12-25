@@ -60,11 +60,22 @@ Item {
     // possibleMotion latches on Start dispatch and on any driving report. ONLY a status from a
     // poll made AFTER the Start was answered, saying "not driving", clears it (Codex R14B-3, R14C-1).
     property bool   possibleMotion: false
+    property double _motionClearAfterMs: 0      // a status counts only if the rover wrote it after this
+    // Rover clock against ours. The answer was written before it arrived, so (arrival - rover time) is never
+    // smaller than the true difference; the smallest of the last answers is the best limit (for live data age).
+    property var    _clockOffsets: []
+    readonly property double clockOffsetMax: _clockOffsets.length ? Math.min.apply(null, _clockOffsets) : NaN
+    function _clockSample(o) {
+        if (typeof o.stamp_utc !== "number" || typeof o.age_s !== "number" || !(o.stamp_utc > 0) || !(o.age_s >= 0)) return
+        _clockOffsets = _clockOffsets.concat([_now - (o.stamp_utc + o.age_s) * 1000]).slice(-10)
+    }
     property int    _motionClearAfterBeat: 0
     onDrivingChanged: if (driving) possibleMotion = true
-    readonly property bool motionUnknown: wanted && !fresh && (possibleMotion || outcomeUnknown)
+    // Not tied to "wanted": choosing another vehicle must not take the STOP away (Codex full review).
+    readonly property bool motionUnknown: !fresh && (possibleMotion || outcomeUnknown)
     // The floating Fly View STOP: from Start dispatch through any uncertainty.
-    readonly property bool showStop: wanted && (driving || possibleMotion || motionUnknown || stopping || starting || unresolvedStopSeq !== null)
+    readonly property bool showStop: driving || possibleMotion || motionUnknown || stopping || starting || unresolvedStopSeq !== null
+    property bool   stopFailed: false         // the last Stop / Cancel was not confirmed by the rover
     // stop_seq a Start carried whose outcome is UNKNOWN (-1 = none). Until the rover shows a later
     // stop, that Start may still arrive and drive: keep STOP up and say so.
     property var    unresolvedStopSeq: null
@@ -109,6 +120,10 @@ Item {
     property var    _beatSent:     ({})
     property double _echoSentMs:   0
     property int    _echoId:       0
+    // The rover renews its keep-alive only for a beat that names an answer it sent less than 3 s ago
+    // (companion 2026-12-25): a beat delayed on the way can no longer keep the rover driving.
+    property int    _ackId:        0
+    property int    _lastPollId:   0        // newest beat answered on this stream: an older answer is refused
     function _beat() {
         if (!_stream) return
         const now = _clock()
@@ -116,7 +131,7 @@ Item {
         const m = _beatSent
         m[_beatId] = now
         for (const k in m) if (now - m[k] > 15000) delete m[k]
-        _stream.send(String(_beatId))
+        _stream.send(_beatId + ":" + (_ackId > 0 ? _ackId : ""))
     }
     property double _watchStartMs: 0
     property int    aliveMs:       4000
@@ -137,6 +152,9 @@ Item {
         const st = Pxlabs.companion.navWatch()
         if (!st) { watchError = qsTr("Could not start the nav status stream."); return }
         _stream = st
+        _beatSent = ({})                         // nothing of an earlier stream may count (Codex review 3)
+        _echoSentMs = 0; _echoId = 0; _lastPollId = 0; _ackId = 0
+        _clockOffsets = []
         _watchStartMs = _clock()
         watchError = ""
         st.line.connect(function(text) { if (_nav._stream === st) _nav._onLine(text) })
@@ -176,8 +194,8 @@ Item {
 
     function _onLine(text) {
         let o = null
-        try { o = JSON.parse(text) } catch (e) { return }
-        if (!o || typeof o !== "object") return
+        try { o = JSON.parse(text) } catch (e) { o = null }
+        if (!o || typeof o !== "object") { _echoSentMs = 0; _echoId = 0; return }   // an echo is for the very next line only
         if (typeof o.hb === "string" && Object.keys(o).length === 1) {
             const t = _beatSent[o.hb]
             _echoSentMs = typeof t === "number" ? t : 0
@@ -195,6 +213,14 @@ Item {
         _echoSentMs = 0; _echoId = 0
         const age = _clock() - polledMs
         if (polledMs <= 0 || age < 0 || age >= aliveMs) return
+        if (polledId < _lastPollId) return       // late answer, overtaken by a newer one
+        // A status without an age, or with an old one, says nothing about now: it is neither acknowledged nor
+        // does it renew the keep-alive (Codex full review).
+        if (o.ok === true && (typeof o.age_s !== "number" || !(o.age_s >= 0) || o.age_s * 1000 >= aliveMs)) return
+        if (o.ok === true && typeof o.state === "string") { _lastPollId = polledId; if (typeof o.hb === "string" && polledId > _ackId) _ackId = polledId }
+        // The rover's snapshot was already age_s old when it answered; an unknown age counts as its limit, 3 s.
+        const snapMs = (typeof o.age_s === "number" && o.age_s >= 0 ? Math.min(o.age_s, 60) : 3) * 1000
+        _clockSample(o)
         if (o.ok === true && typeof o.state === "string") {
             _lastLineMs = polledMs               // only a valid, recent status renews the keep-alive
             // Clears only from a poll whose beat went out AFTER the Start was answered (beat order).
@@ -204,10 +230,11 @@ Item {
             if (unresolvedStopSeq !== null && typeof o.stop_seq === "number" && o.stop_seq !== unresolvedStopSeq)
                 unresolvedStopSeq = null
             if (o.state !== "running" && o.state !== "waiting" && !_startReq && unresolvedStopSeq === null &&
-                    polledId > _motionClearAfterBeat && age < staleMs)
+                    polledId > _motionClearAfterBeat && polledMs - snapMs > _motionClearAfterMs && age < staleMs)
                 possibleMotion = false
+            if (o.state !== "running" && o.state !== "waiting") stopFailed = false
             status = o
-            statusMs = polledMs
+            statusMs = polledMs - (typeof o.age_s === "number" ? snapMs : 0)
             managerError = ""
             outcomeUnknown = false               // the rover answered: its state is known again
             statusUpdated()
@@ -401,6 +428,8 @@ Item {
     // Objection from the live position line (PXLABSMapLive.driveProblem); "" = none.
     property string livePositionProblem: ""
     property bool   positionChanging: false      // the live position is being started / stopped
+    property string shownMapSha: ""              // version of the map the operator sees
+    property var    recheckLive: null            // function: judge the age of the live data now
     property int    livePositionEpoch: -1        // rises when the rover's position was interrupted
     property string shownMap: ""                 // map the operator sees; "" = none
     function startBlockers() {
@@ -414,6 +443,7 @@ Item {
                                + (status.loc_reason ? " (" + reasonText(status.loc_reason) + ")" : ""))
         if (positionChanging) r.push(qsTr("The live position is being started or stopped"))
         if (localised && livePositionProblem.length) r.push(livePositionProblem)
+        else if (localised && (livePositionEpoch < 0 || !shownMapSha.length)) r.push(qsTr("Open the rover's map first: Start needs its position on that map"))
         if (shownMap.length && status.map !== shownMap) r.push(qsTr("Rover navigates on the map %1, not on the one shown").arg(status.map || "?"))
         if (status.setup_problem) r.push(qsTr("Rover not ready to drive: %1").arg(reasonText(status.setup_problem)))
         if (!planLoaded) r.push(qsTr("Nothing loaded: preview and Send a plan first"))
@@ -438,27 +468,33 @@ Item {
         const id = plan && typeof plan.plan_id === "string" && plan.plan_id.length ? plan.plan_id
                  : job && typeof job.plan_id === "string" && job.plan_id.length ? job.plan_id : ""
         if (!id.length) return null
-        return { plan_id: id, stop_seq: status.stop_seq, name: roverPlanName, epoch: livePositionEpoch }
+        return { plan_id: id, stop_seq: status.stop_seq, name: roverPlanName, epoch: livePositionEpoch,
+                 map: shownMap, sha: shownMapSha }
     }
     // expected: the guard captured when the operator BEGAN the slide. If the rover's plan or stop
     // counter changed since, nothing is sent (Codex R14B-4). The rover re-checks both.
     function start(expected) {
+        _clock()
+        if (recheckLive) recheckLive()
         if (startBlockers().length) return
         const g = startGuard()
-        if (!g || !expected || expected.plan_id !== g.plan_id || expected.stop_seq !== g.stop_seq || expected.epoch !== g.epoch) {
+        if (!g || !expected || expected.plan_id !== g.plan_id || expected.stop_seq !== g.stop_seq || expected.epoch !== g.epoch ||
+                expected.map !== g.map || expected.sha !== g.sha) {
             _say(qsTr("✗ The plan, position or stop state changed during the slide: nothing sent. Check and slide again."), true)
             return
         }
-        const req = Pxlabs.companion.navStart(JSON.stringify({ plan_id: g.plan_id, stop_seq: g.stop_seq }))
+        const req = Pxlabs.companion.navStart(JSON.stringify({ plan_id: g.plan_id, stop_seq: g.stop_seq, epoch: g.epoch, sha256: g.sha }))
         _startReq = req
         possibleMotion = true
         _motionClearAfterBeat = _beatId
+        _motionClearAfterMs = _clock()
         outcomeUnknown = false
         _say(qsTr("Start sent…"), false)
         req.succeeded.connect(function() {
             if (_nav._startReq !== req) return
             _nav._startReq = null
             _nav._motionClearAfterBeat = _nav._beatId
+            _nav._motionClearAfterMs = _nav._clock()
             const o = _nav._reply(req.output)
             _nav._applyReplyStatus(o)
             _nav._say(o && o.resumed === true ? qsTr("▶ Continuing from step %1.").arg((o.step || 0) + 1)
@@ -468,6 +504,7 @@ Item {
             if (_nav._startReq !== req) return
             _nav._startReq = null
             _nav._motionClearAfterBeat = _nav._beatId
+            _nav._motionClearAfterMs = _nav._clock()
             const o = _nav._reply(req.output)
             // Only the rover's own refusal is definite. A crash, kill, lost reply or anything else =
             // UNKNOWN (Codex R14D-1). A refusal never clears possibleMotion (an earlier trip may still
@@ -486,6 +523,7 @@ Item {
     function cancel() { _halt(Pxlabs.companion.navCancel(), false) }
     function _halt(req, keep) {
         _stopReq = req
+        stopFailed = false
         if (_startReq) outcomeUnknown = true      // a start was in flight: watch the status line
         _say(keep ? qsTr("■ Stop sent…") : qsTr("Cancel sent…"), false)
         req.succeeded.connect(function() {
@@ -500,6 +538,7 @@ Item {
         req.failed.connect(function(err) {
             if (_nav._stopReq !== req) return
             _nav._stopReq = null
+            _nav.stopFailed = true
             _nav.outcomeUnknown = _nav._unknownIn(req.output)
             _nav._say((keep ? qsTr("✗ Stop NOT confirmed") : qsTr("✗ Cancel NOT confirmed")) +
                       qsTr(": use the RC mode switch or the kill switch. (%1)").arg(err), true)
@@ -524,12 +563,22 @@ Item {
     }
     function reasonText(r) {
         const t = {
+            guard_missing: qsTr("the rover did not get all Start checks: update G-Control"),
+            no_link: qsTr("the link to the rover is not proven yet: wait 2 seconds, then slide again"),
+            map_not_accepted: qsTr("this map is not accepted: Indoor → Mapping → Accept"),
+            map_changed_since_accept: qsTr("the map changed: check it and accept it again"),
+            zones_changed_since_accept: qsTr("the blocked areas changed: check them and accept the map again"),
+            map_not_verified: qsTr("the rover cannot confirm that it uses the accepted map"),
+            plan_id_used: qsTr("this plan was already used: Send again"),
+            gcontrol_busy: qsTr("another command was running: nothing sent, slide again"),
             px4_left_autonav: qsTr("PX4 left AutoNav"), disarmed: qsTr("disarmed"),
             px4_status_stale: qsTr("PX4 status stale"), link_lost: qsTr("G-Control link lost"),
             position_bad: qsTr("position not good"), position_recovered: qsTr("position recovered"),
             position_lost: qsTr("position lost"), max_mission_time: qsTr("mission time limit"),
             operator_stop: qsTr("Stop pressed"), cancelled: qsTr("cancelled"), manager_error: qsTr("nav manager error"),
             resumed: qsTr("continued"), no_active_job: qsTr("no active job"), already_stopped: qsTr("already stopped"),
+            position_changed: qsTr("the position changed: check the map and slide again"),
+            map_changed: qsTr("the map changed on the rover: open it again, then slide again"),
             wrong_map: qsTr("wrong map on the rover"), map_not_exported: qsTr("map not exported on the rover"),
             places_map_mismatch: qsTr("places belong to another version of this map"),
             recording_running: qsTr("a mapping recording is running"), build_running: qsTr("a map build is running"),
@@ -567,7 +616,7 @@ Item {
             nogo_wrong_map: qsTr("blocked areas belong to another map"), nogo_not_active: qsTr("blocked areas not active"),
             in_nogo_zone: qsTr("rover is in a blocked area: drive out in Manual"),
             goal_in_nogo_zone: qsTr("goal is in or too close to a blocked area"),
-            goal_not_settled: qsTr("the old goal did not end"), nav2_gone: qsTr("navigation stopped responding"),
+            goal_not_settled: qsTr("new goal not taken yet: slide Start again"), nav2_gone: qsTr("navigation stopped responding"),
             GOAL_OUTSIDE_MAP: qsTr("goal outside the map"), GOAL_OCCUPIED: qsTr("goal is on an obstacle"),
             START_OCCUPIED: qsTr("start is on an obstacle"), NO_VALID_PATH: qsTr("no free path"),
             TIMEOUT: qsTr("planner timed out")

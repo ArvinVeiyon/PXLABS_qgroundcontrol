@@ -22,6 +22,7 @@ Item {
     property var    live:    null            // PXLABSMapLive: its position line proves "running" at once
     property var    nav:     null            // PXLABSNav: reason texts, motion lock
     property bool   wanted:  false           // a map view is open on a ground rover
+    property string mapSha:  ""              // its version
     property string mapName: ""              // saved map the operator has open; "" = none
 
     // unknown | off | starting | running | stopping
@@ -48,14 +49,27 @@ Item {
     property bool placing: false
     property var  placed:  null              // {x, y, yaw | null} set by the operator, map metres
     property bool _dragMove: false
-    readonly property bool canSendPlace: canPlace && placing && placed !== null && placed.yaw !== null
+    // Without a live scan nobody can see whether the place is right.
+    readonly property bool _scanSeen: live !== null && live.fresh === true
+    readonly property bool canSendPlace: canPlace && _scanSeen && placing && placed !== null && placed.yaw !== null
     readonly property bool _placeOver: !wanted || (_ph !== null && !_unplaced && _ph.phase !== "waiting_sensors")
     on_PlaceOverChanged: if (_placeOver) {
         cancelPlacing()
         if (_hereBad) { _hereBad = false; _say("", false) }      // found after all: the old refusal is history
     }
     onMapNameChanged: cancelPlacing()
-    function confirmGuess()  { if (guess !== null && canPlace) _send("here", mapName, guess) }
+    onMapShaChanged:  cancelPlacing()
+    // seen: the guess drawn when the operator pressed the button. Another one arrived since: ask again.
+    function confirmGuess(seen) {
+        if (live !== null && live.recheck) live.recheck()
+        if (guess === null || !canPlace || !_scanSeen) return
+        if (!seen || seen.x !== guess.x || seen.y !== guess.y || seen.yaw !== guess.yaw || seen.map !== guess.map) {
+            _say(qsTr("The rover's guess changed: look again, then confirm."), true)
+            _hereBad = true
+            return
+        }
+        _send("here", mapName, guess)
+    }
     function startPlacing()  { if (canPlace) { placed = null; placing = true } }
     function cancelPlacing() { placing = false; placed = null }
     // First press = the place, dragging = the direction. Later: drag on the rover moves it, beside it turns it.
@@ -71,7 +85,7 @@ Item {
         else if (Math.hypot(x - placed.x, y - placed.y) >= minM)
             placed = { x: placed.x, y: placed.y, yaw: Math.atan2(y - placed.y, x - placed.x) }
     }
-    function sendPlace() { if (!canSendPlace) return; const p = placed; cancelPlacing(); _send("here", mapName, p) }
+    function sendPlace() { if (live !== null && live.recheck) live.recheck(); if (!canSendPlace) return; const p = placed; cancelPlacing(); _send("here", mapName, p) }
 
     readonly property bool canPress: !busy && (otherMap || !_moving) &&
             (state_ === "running" || (state_ === "unknown" && noAnswer) || (state_ === "off" && mapName.length > 0))
@@ -129,7 +143,8 @@ Item {
         case "no_map_saved":    return qsTr("No accepted map on the rover")
         case "no_map_match":    return qsTr("No match from here: turn or move the rover a little")
         case "choose_map":      return qsTr("More than one map fits: choose %1").arg(_ph.fits.join(qsTr(" or ")))
-        case "lost":            return qsTr("Local position lost") + (_ph.reason.length ? " (" + _reason(_ph.reason) + ")" : "")
+        case "lost":            if (_ph.reason === "not_synchronised") return qsTr("Connecting…")
+                                return qsTr("Local position lost") + (_ph.reason.length ? " (" + _reason(_ph.reason) + ")" : "")
         case "not_running":
             if (_ph.reason === "recording") return qsTr("Live position paused while recording a map")
             if (_ph.reason === "building")  return qsTr("Live position paused while a map is built")

@@ -1,6 +1,7 @@
 qml/PXLABSMappingRecorder.qml
 qml/results.txt
 qml/PXLABSMapLive.qml
+qml/PXLABSMapCreate.qml
 qml/PXLABSLocator.qml
 qml/PXLABSCleanMap.qml
 qml/PXLABSPlaces.qml

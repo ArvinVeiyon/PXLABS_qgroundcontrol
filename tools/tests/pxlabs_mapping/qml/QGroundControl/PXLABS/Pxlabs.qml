@@ -21,7 +21,13 @@ QtObject {
     }
     function count(action) { return calls.filter(function(r) { return r.args[0] === action }).length }
     property QtObject companion: QtObject {
-        function mapRecordStart(label)       { const r = root._make("start"); r.args = ["start", label]; return r }
+        function mapRecordStart(label, purpose, map) { const r = root._make("start"); r.args = ["start", label, purpose || "", map || ""]; return r }
+        function mapCreate(bag, name)        { const r = root._make("create"); r.args = ["create", bag, name]; return r }
+        function mapCreateStatus(background) { return root._make("create-status", background) }
+        function mapCreateStop()             { return root._make("create-stop") }
+        function mapTest(bag, name)          { const r = root._make("map-test"); r.args = ["map-test", bag, name]; return r }
+        function mapPassRule(v)              { const r = root._make("pass-rule"); r.args = ["pass-rule", v]; return r }
+        function mapAccept(name, json)       { const r = root._make("accept"); r.args = ["accept", name, json]; return r }
         function mapRecordStatus(background, fast) { const r = root._make("status", background); r.args = ["status", fast === true ? "fast" : "full"]; return r }
         function mapRecordStop()             { return root._make("stop") }
         function mapList(all)                { const r = root._make("list"); r.args = ["list", all === true ? "all" : "gc"]; return r }

@@ -24,6 +24,7 @@ import QtQuick.Layouts
 
 import QGroundControl
 import QGroundControl.Controls
+import QGroundControl.PXLABS
 
 Item {
     id: _root
@@ -41,7 +42,10 @@ Item {
     // ---- map mode ----------------------------------------------------------
     property string mode: QGroundControl.loadGlobalSetting("pxlabs_fly_map_mode", "auto")   // auto|indoor|outdoor
     property bool   _autoIndoor: false
-    readonly property bool indoorActive: mode === "indoor" || (mode === "auto" && _autoIndoor)
+    // Never over the map of a drone or boat, also not with "Indoor" picked earlier (the choice is remembered):
+    // the native map carries its position, geofence, trajectory and obstacle display.
+    readonly property bool _otherVehicle: _vehicle !== null && _vehicle !== undefined && _vehicle.groundRover !== true
+    readonly property bool indoorActive: !_otherVehicle && (mode === "indoor" || (mode === "auto" && _autoIndoor))
     readonly property var  _vehicle: QGroundControl.multiVehicleManager.activeVehicle
     readonly property int  _gpsLock: _vehicle && _vehicle.gps && _vehicle.gps.lock ? _vehicle.gps.lock.rawValue : -1
     property double _catSinceMs: 0         // when the current fix category (fix / no fix) began
@@ -59,9 +63,9 @@ Item {
         QGroundControl.saveGlobalSetting("pxlabs_fly_map_mode", mode)
     }
     function _modeText() {
-        if (mode === "indoor")  return qsTr("Map: Indoor")
         if (mode === "outdoor") return qsTr("Map: Outdoor")
-        if (_vehicle && _vehicle.groundRover !== true) return qsTr("Map: Auto · Outdoor (not a rover)")
+        if (_otherVehicle)      return qsTr("Map: Outdoor (not a rover)")
+        if (mode === "indoor")  return qsTr("Map: Indoor")
         return _autoIndoor ? qsTr("Map: Auto · Indoor (no GPS fix)") : qsTr("Map: Auto · Outdoor")
     }
 
@@ -109,13 +113,15 @@ Item {
         try {
             const mv = JSON.parse(QGroundControl.loadGlobalSetting("pxlabs_fly_indoor_mapview", ""))
             if (mv && typeof mv.name === "string" && typeof mv.url === "string" && typeof mv.resolution === "number" &&
-                    Array.isArray(mv.origin) && mv.origin.length >= 2 && mv.origin.every(function(v) { return typeof v === "number" && isFinite(v) }) && mv.resolution > 0 && mv.sha256 && mv.url.indexOf(mv.sha256) >= 0 && typeof mv.width === "number" && typeof mv.height === "number")
+                    Array.isArray(mv.origin) && mv.origin.length >= 2 && mv.origin.every(function(v) { return typeof v === "number" && isFinite(v) }) && mv.resolution > 0 && mv.sha256 && mv.url.indexOf(mv.sha256) >= 0 && typeof mv.width === "number" && typeof mv.height === "number" &&
+                    Pxlabs.fileSha256(mv.url) === String(mv.sha256).toLowerCase())     // the picture itself, not only its name
                 recorder.mapView = mv
         } catch (e) { }
     }
 
     readonly property var  _mv: recorder ? recorder.mapView : null
-    readonly property bool _mapReady: _mv !== null && mapImg.status === Image.Ready
+    readonly property bool _mapReady: _mv !== null && mapImg.status === Image.Ready &&
+                                      mapImg.implicitWidth === _mv.width && mapImg.implicitHeight === _mv.height
     // Rotated map origins are not supported: never place the rover on one (Codex R10-5).
     readonly property bool _originOk: _mv !== null && (_mv.origin.length < 3 || Math.abs(_mv.origin[2]) < 1e-6)
     // Rover on THIS map (exact version), from the live position line, else the AutoNav status.

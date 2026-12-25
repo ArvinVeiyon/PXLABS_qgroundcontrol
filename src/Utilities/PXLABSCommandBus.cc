@@ -73,6 +73,10 @@ int mapTimeoutS(const QStringList& args)
     if (a == "map-record-start") return 55;
     if (a == "map-build-start" || a == "map-build-stop") return 45;
     if (a == "map-build-status") return 25;
+    if (a == "map-create" || a == "map-create-stop" || a == "map-test") return 45;
+    if (a == "map-pass-rule")    return 25;
+    if (a == "map-create-status") return 25;
+    if (a == "map-accept")       return 35;
     if (a == "map-zones-get")    return 25;
     if (a == "map-zones-put")    return 30;
     if (a == "map-places-get")   return 25;
@@ -107,6 +111,7 @@ Permission permission(const QStringList& args)
             "map-record-start", "map-record-status", "map-record-stop", "map-list",
             // Map build runs on ROZ-NAV2 (CPU only, no motion); map-get only reads a copy of the map.
             "map-build-start", "map-build-status", "map-build-stop", "map-get",
+            "map-create", "map-create-status", "map-create-stop", "map-accept", "map-test", "map-pass-rule",
             // Live position on a saved map: display only on the rover, no motion.
             "map-loc-start", "map-loc-stop", "map-loc-status", "map-loc-here",
             // Places: a list of names/positions stored next to the map. No motion, no radio.
@@ -253,6 +258,18 @@ PXLABSRequest* PXLABSCommandBus::enqueue(const QStringList& args, PXLABSRequest:
             emit req->failed(duplicate ? QStringLiteral("A radio configuration is already in progress.")
                                        : QStringLiteral("Requires a connected, disarmed vehicle."));
             req->deleteLater();
+        });
+        return req;
+    }
+    // AutoNav Start must go out at once or not at all: the operator slid it for what is on the screen NOW.
+    if (args.value(0) == "companion" && args.value(1) == "nav-start" &&
+        ((_current && !_suppressCurrentFailure && _current->priority() == PXLABSRequest::Interactive) ||
+         std::any_of(_queue.cbegin(), _queue.cend(), [](const PXLABSRequest* item) { return item->priority() == PXLABSRequest::Interactive; }))) {
+        req->_output = QStringLiteral("{\"ok\":false,\"error\":\"refused\",\"reason\":\"gcontrol_busy\"}");
+        QTimer::singleShot(0, req, [req]() {
+            req->_setComplete(true);
+            emit req->failed(QStringLiteral("Another command is running: Start was not sent."));
+            QTimer::singleShot(kRequestLingerMs, req, [req]() { req->deleteLater(); });
         });
         return req;
     }
