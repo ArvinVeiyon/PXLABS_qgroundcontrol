@@ -1740,6 +1740,11 @@ def relay_actions(args, cfg):
             subprocess.Popen(["gnome-terminal", "--", *terminal])
         return 0
 
+    # The WSL station is this PC's own Linux: a "relay" power command would stop WSL itself.
+    if action in ("reboot", "shutdown") and station_state(cfg)[0] == "wsl":
+        print("ERROR: the WSL Station is active; it has no reboot / shutdown. Use Repair link.", file=sys.stderr)
+        return 1
+
     password = get_password(username, "PXLABS_RELAY_PASSWORD")
     if not password:
         print("ERROR: relay password not found (keyring or PXLABS_RELAY_PASSWORD env)", file=sys.stderr)
@@ -1904,6 +1909,215 @@ def services_actions(args, cfg):
 
 
 # ---------------------------------------------------------------------------
+# station subcommand - which ground station carries the vehicle link
+#
+# ssh_config.json keeps the flat keys (primary_ip, relay_ip, ...) that every other command
+# reads. They are always the ACTIVE station. "stations" holds one profile per station and
+# "station" the active name; "use" copies a profile into the flat keys.
+# The WSL station is controlled with wsl.exe as root on this PC: no password, no network.
+# ---------------------------------------------------------------------------
+STATION_KEYS = ("primary_ip", "primary_port", "secondary_ip", "secondary_port", "username",
+                "relay_ip", "relay_ssh_port", "relay_username")
+STATION_DEFAULTS = {
+    "relay": {"primary_ip": "10.5.6.101", "primary_port": "2222", "secondary_ip": None, "secondary_port": "22",
+              "username": "roz", "relay_ip": "10.5.6.101", "relay_ssh_port": "22", "relay_username": "vind-admin"},
+    "wsl":   {"primary_ip": "127.0.0.1", "primary_port": "2222", "secondary_ip": None, "secondary_port": "22",
+              "username": "roz", "relay_ip": "127.0.0.1", "relay_ssh_port": "2200", "relay_username": "pxlabs"},
+}
+WSL_DISTRO_DEFAULT = "Ubuntu-24.04"
+WSL_DISTRO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+WSL_SERVICES = ("wifibroadcast@gs.service", "wifibroadcast-cluster@gs.service", "mavlink.router.service",
+                "pxlabs-companion-ssh-fwd.service", "pxlabs-wfb-driver.service", "pxlabs-wfb-watchdog.service",
+                "pxlabs-alfa-attach-guard.service", "antenna-tracker.service")
+WSL_PICK_UNIT = ("u=wifibroadcast@gs.service\n"
+                 "systemctl is-enabled -q wifibroadcast-cluster@gs.service 2>/dev/null && u=wifibroadcast-cluster@gs.service\n")
+WSL_CARD = ("card() { for d in /sys/bus/usb/devices/*; do "
+            "[ \"$(cat $d/idVendor 2>/dev/null):$(cat $d/idProduct 2>/dev/null)\" = 0bda:8812 ] && return 0; done; return 1; }\n")
+WSL_STATUS = (WSL_CARD + "for s in " + " ".join(WSL_SERVICES) + "; do\n"
+              "a=$(systemctl is-active $s 2>/dev/null); e=$(systemctl is-enabled $s 2>/dev/null)\n"
+              "echo \"SVC|$s|${a:-unknown}|${e:-missing}\"; done\n"
+              "card && echo 'CARD|yes' || echo 'CARD|no'\n"
+              "grep -q '^88XXau_wfb ' /proc/modules && echo 'DRIVER|yes' || echo 'DRIVER|no'\n")
+# Start only what is stopped; --no-block: the unit waits up to 60 s for the card by itself.
+WSL_LINK_START = (WSL_PICK_UNIT + "systemctl start --no-block mavlink.router.service pxlabs-companion-ssh-fwd.service "
+                  "pxlabs-alfa-attach-guard.service $u && echo \"started $u\"\n")
+WSL_LINK_STOP = ("systemctl stop wifibroadcast@gs.service wifibroadcast-cluster@gs.service && echo 'radio link stopped'\n")
+# Repair never stops or restarts anything that runs: it cannot break a working link.
+WSL_REPAIR = (WSL_CARD + WSL_PICK_UNIT + """systemctl start pxlabs-alfa-attach-guard.service
+n=0; while ! card && [ $n -lt 45 ]; do sleep 1; n=$((n+1)); done
+if ! card; then echo 'FAIL|The Alfa card is not in WSL. Is it plugged in?'
+  journalctl -u pxlabs-alfa-attach-guard.service -n 2 -o cat --no-pager; exit 3; fi
+echo 'OK|Alfa card is in WSL'
+grep -q '^88XXau_wfb ' /proc/modules || systemctl restart pxlabs-wfb-driver.service
+grep -q '^88XXau_wfb ' /proc/modules || { echo 'FAIL|Card driver is not loaded'; exit 3; }
+echo 'OK|Card driver is loaded'
+systemctl start --no-block mavlink.router.service pxlabs-companion-ssh-fwd.service pxlabs-wfb-watchdog.service $u
+n=0; while ! systemctl is-active -q $u && [ $n -lt 40 ]; do sleep 1; n=$((n+1)); done
+systemctl is-active -q $u || { echo "FAIL|Radio link does not start ($u)"; exit 3; }
+echo "OK|Radio link runs ($u)"
+for i in $(iw dev | awk '$1=="Interface"{i=$2} $1=="type"&&$2=="monitor"{print i}'); do
+  iw dev $i set monitor otherbss && echo "OK|Receiver of $i reset"; done
+exit 0
+""")
+
+
+def _loopback(host):
+    return str(host or "").strip().lower() in ("127.0.0.1", "localhost", "::1")
+
+
+def station_state(cfg):
+    """(active name, {name: profile}). Files from before the stations: the flat keys decide."""
+    active = cfg.get("station")
+    if active not in STATION_DEFAULTS:
+        active = "wsl" if _loopback(cfg.get("relay_ip")) else "relay"
+    saved = cfg.get("stations") if isinstance(cfg.get("stations"), dict) else {}
+    stations = {}
+    for name, defaults in STATION_DEFAULTS.items():
+        own = saved.get(name) if isinstance(saved.get(name), dict) else {}
+        stations[name] = {**defaults, **{k: v for k, v in own.items() if k in STATION_KEYS}}
+    stations[active].update({k: cfg[k] for k in STATION_KEYS if k in cfg})   # flat keys = active station
+    return active, stations
+
+
+def save_config(cfg):
+    """Whole file or nothing: a crash must not leave half a file."""
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_PATH.with_name(CONFIG_PATH.name + ".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, CONFIG_PATH)
+
+
+def _wsl_exe(args, data=None, timeout=30):
+    flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+    return subprocess.run(["wsl.exe", *args], input=data if data is not None else b"",
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, **flags)
+
+
+def _wsl_distro(cfg):
+    name = cfg.get("wsl_distro") or WSL_DISTRO_DEFAULT
+    if not isinstance(name, str) or not WSL_DISTRO_RE.fullmatch(name):
+        raise ValueError("bad wsl_distro in ssh_config.json")
+    return name
+
+
+def wsl_running(cfg):
+    """True / False = the station's Linux is running / stopped; None = WSL or that Linux is not installed.
+    Never starts it."""
+    distro = _wsl_distro(cfg)
+    try:
+        def names(*args):
+            out = _wsl_exe(["--list", "--quiet", *args], timeout=15).stdout
+            text = out.decode("utf-16-le" if b"\0" in out else "utf-8", errors="ignore")
+            return [line.strip("\ufeff\r ") for line in text.splitlines()]
+        return True if distro in names("--running") else (False if distro in names() else None)
+    except OSError:
+        return None
+
+
+def wsl_sh(cfg, script, timeout=30):
+    """Run a fixed script as root in the station's Linux (starts it if needed). (exit code, text)"""
+    p = _wsl_exe(["-d", _wsl_distro(cfg), "-u", "root", "--exec", "sh", "-s"], script.encode(), timeout)
+    return p.returncode, p.stdout.decode("utf-8", errors="replace").replace("\0", "").strip()
+
+
+def station_actions(args, cfg):
+    active, stations = station_state(cfg)
+    action = args.action
+    try:
+        if action == "get":
+            print(json.dumps({"ok": True, "active": active, "stations": stations}))
+            return 0
+
+        if action == "use":
+            if args.name not in STATION_DEFAULTS:
+                print("ERROR: --name relay|wsl", file=sys.stderr)
+                return 2
+            running = wsl_running(cfg)
+            if args.name == "wsl" and running is None:
+                print(json.dumps({"ok": False, "active": active, "error": "wsl_not_installed"}))
+                return 1
+            link_ok, note = True, ""
+            # One station at a time: the radio of the WSL station is off BEFORE the relay becomes active.
+            if args.name == "relay" and running:
+                rc, note = wsl_sh(cfg, WSL_LINK_STOP, 40)
+                if rc != 0:
+                    print(json.dumps({"ok": False, "active": active, "error": "wsl_link_not_stopped", "note": note[-300:]}))
+                    return 1
+            cfg.update(stations[args.name])
+            cfg.update(station=args.name, stations=stations)
+            save_config(cfg)
+            if args.name == "wsl":
+                try:
+                    rc, note = wsl_sh(cfg, WSL_LINK_START, 40)
+                    link_ok = rc == 0
+                except (OSError, subprocess.TimeoutExpired) as e:
+                    link_ok, note = False, str(e)
+            print(json.dumps({"ok": True, "active": args.name, "link_ok": link_ok, "note": note[-300:]}))
+            return 0
+
+        # --- WSL station only ---
+        running = wsl_running(cfg)
+        if running is None:
+            print(json.dumps({"ok": False, "error": "wsl_not_installed"}))
+            return 1
+        if action == "wsl-status":
+            doc = {"ok": True, "running": running, "services": [], "card": None, "driver": None}
+            if running:                                  # a status must not start the station
+                rc, text = wsl_sh(cfg, WSL_STATUS, 25)
+                for line in text.splitlines():
+                    f = line.strip().split("|")
+                    if f[0] == "SVC" and len(f) == 4:
+                        doc["services"].append({"name": f[1], "active": f[2], "enabled": f[3]})
+                    elif f[0] in ("CARD", "DRIVER") and len(f) == 2:
+                        doc[f[0].lower()] = f[1] == "yes"
+                if rc != 0 or len(doc["services"]) != len(WSL_SERVICES):
+                    doc = {"ok": False, "error": "no_answer", "note": text[-300:]}
+            print(json.dumps(doc))
+            return 0 if doc["ok"] else 1
+        if action in ("wsl-logs", "wsl-service"):
+            if args.service not in WSL_SERVICES:
+                print("ERROR: unknown service", file=sys.stderr)
+                return 2
+            if action == "wsl-logs":
+                if not running:
+                    print("The WSL station is not running.")
+                    return 1
+                rc, text = wsl_sh(cfg, f"journalctl -u '{args.service}' -n 120 --no-pager 2>&1\n", 30)
+            elif args.do in ("start", "stop", "restart"):
+                if args.do != "stop" and args.service.startswith("wifibroadcast") and active != "wsl":
+                    print("The Relay Station is active. Switch to the WSL Station first.")
+                    return 1
+                if args.do == "stop" and not running:
+                    print("already stopped")
+                    return 0
+                check = "true" if args.do == "stop" else f"systemctl is-active '{args.service}'"
+                rc, text = wsl_sh(cfg, f"systemctl {args.do} '{args.service}' && {check}\n", 80)
+            else:
+                print("ERROR: --do start|stop|restart", file=sys.stderr)
+                return 2
+            print(text)
+            return 0 if rc == 0 else 1
+        if action == "wsl-repair":
+            if active != "wsl":
+                print("The Relay Station is active. Switch to the WSL Station first.")
+                return 1
+            rc, text = wsl_sh(cfg, WSL_REPAIR, 125)
+            print(text)
+            return 0 if rc == 0 else 1
+    except subprocess.TimeoutExpired:
+        print(json.dumps({"ok": False, "error": "timeout"}))
+        return 1
+    except (OSError, ValueError) as e:
+        print(json.dumps({"ok": False, "error": "failed", "note": str(e)}))
+        return 1
+    print("ERROR: unknown station action", file=sys.stderr)
+    return 1
+
+
+# ---------------------------------------------------------------------------
 # config subcommand
 # ---------------------------------------------------------------------------
 def config_actions(args, cfg):
@@ -1925,15 +2139,19 @@ def config_actions(args, cfg):
         if getattr(args, "relay_ssh_port",  None) is not None: updates["relay_ssh_port"]   = args.relay_ssh_port
         if getattr(args, "relay_username",  None) is not None: updates["relay_username"]   = args.relay_username
 
-        cfg.update(updates)
-        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with CONFIG_PATH.open("w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=2)
+        # Each station has its own addresses; the flat keys follow only the active one.
+        active, stations = station_state(cfg)
+        name = getattr(args, "station", None) or active
+        stations[name].update(updates)
+        if name == active:
+            cfg.update(updates)
+        cfg.update(station=active, stations=stations)
+        save_config(cfg)
         print(f"Config saved: {CONFIG_PATH}")
 
         # Save passwords to keyring
-        comp_user  = cfg.get("username",       "roz")
-        relay_user = cfg.get("relay_username", "vind-admin")
+        comp_user  = stations[name].get("username",       "roz")
+        relay_user = stations[name].get("relay_username", "vind-admin")
         if getattr(args, "companion_password", None) is not None and args.companion_password:
             keyring.set_password("Drone-Control", comp_user, args.companion_password)
             print(f"Companion password saved to keyring (user: {comp_user})")
@@ -2063,6 +2281,13 @@ def main():
     # status — fast reachability check, no password needed
     sub.add_parser("status")
 
+    # station - which ground station is active, and the WSL station on this PC
+    p_sta = sub.add_parser("station")
+    p_sta.add_argument("action", choices=["get", "use", "wsl-status", "wsl-service", "wsl-logs", "wsl-repair"])
+    p_sta.add_argument("--name",    default="", help="use: relay | wsl")
+    p_sta.add_argument("--service", default="", help="wsl-service / wsl-logs")
+    p_sta.add_argument("--do",      default="", help="wsl-service: start | stop | restart")
+
     # config
     p_cfg = sub.add_parser("config")
     p_cfg.add_argument("action", choices=["show", "set"])
@@ -2075,6 +2300,7 @@ def main():
     p_cfg.add_argument("--relay-ip")
     p_cfg.add_argument("--relay-ssh-port")
     p_cfg.add_argument("--relay-username")
+    p_cfg.add_argument("--station", choices=["relay", "wsl"], help="set: profile to change (default: the active one)")
 
 
     args = parser.parse_args()
@@ -2104,6 +2330,8 @@ def main():
         return config_actions(args, cfg)
     if args.cmd == "status":
         return status_actions(cfg)
+    if args.cmd == "station":
+        return station_actions(args, cfg)
     return 1
 
 

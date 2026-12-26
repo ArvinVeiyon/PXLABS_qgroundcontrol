@@ -26,6 +26,8 @@ public:
     bool running() const { return _process && _process->state() != QProcess::NotRunning; }
 
     Q_INVOKABLE void stop();
+    // End the process as if the connection was lost: finished() is sent, so the owner connects again.
+    void drop() { if (running()) _process->kill(); }
     // Write one line to the process stdin (only with keepStdin). Ignored when not running.
     Q_INVOKABLE void send(const QString& text);
 

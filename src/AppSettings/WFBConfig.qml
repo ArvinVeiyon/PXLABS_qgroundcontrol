@@ -300,6 +300,8 @@ SettingsPage {
         confirmBox.visible    = true
     }
 
+    PXLABSAboutBox { sectionId: "wfb" }
+
     // -----------------------------------------------------------------------
     // How this page works
     // -----------------------------------------------------------------------
@@ -334,7 +336,7 @@ SettingsPage {
                 onClicked: _dispatch(Pxlabs.companion.wfbCfgGet())
             }
             QGCButton {
-                text:      qsTr("View Relay Config")
+                text:      qsTr("View Ground Config")
                 enabled:   !_busy
                 onClicked: _dispatch(Pxlabs.relay.wfbCfgGet())
             }
@@ -466,8 +468,8 @@ SettingsPage {
             font.pointSize: ScreenTools.smallFontPointSize
             color: _relayMode === "cluster" ? QGroundControl.globalPalette.colorOrange
                                             : QGroundControl.globalPalette.colorGrey
-            text:  _relayMode === "" ? qsTr("Relay mode: unknown")
-                                     : qsTr("Relay mode: %1").arg(_relayMode)
+            text:  _relayMode === "" ? qsTr("Ground station mode: unknown")
+                                     : qsTr("Ground station mode: %1").arg(_relayMode)
         }
 
         RowLayout {
@@ -587,7 +589,7 @@ SettingsPage {
                 onClicked: _tryLive("relay")
             }
             QGCButton {
-                text:      qsTr("Save to Relay Config")
+                text:      qsTr("Save to Ground Config")
                 enabled:   !_busy && _relayLoaded
                 onClicked: _save("relay")
             }
@@ -692,7 +694,7 @@ SettingsPage {
                 onClicked: { restoreConfirm.which = "drone"; restoreConfirm.visible = true }
             }
             QGCButton {
-                text:      qsTr("Restore Default (Relay)")
+                text:      qsTr("Restore Default (Ground)")
                 enabled:   !_busy
                 onClicked: { restoreConfirm.which = "relay"; restoreConfirm.visible = true }
             }

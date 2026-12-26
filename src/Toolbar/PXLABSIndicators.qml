@@ -373,7 +373,7 @@ Item {
                     font.pointSize: ScreenTools.defaultFontPointSize
                 }
                 QGCLabel {
-                    text:           "Relay"
+                    text:           Pxlabs.station === "wsl" ? "WSL" : "Relay"
                     color:          qgcPal.text
                     font.pointSize: ScreenTools.defaultFontPointSize
                     font.bold:      true

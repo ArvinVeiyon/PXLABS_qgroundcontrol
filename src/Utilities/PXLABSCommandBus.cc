@@ -66,6 +66,10 @@ bool mapStop(const QStringList& args)
 // The CLI applies its own end-to-end SSH deadline a few seconds earlier.
 int mapTimeoutS(const QStringList& args)
 {
+    if (args.value(0) == "station") {
+        const auto a = args.value(1);
+        return a == "wsl-repair" ? 175 : a == "wsl-service" ? 120 : a == "use" ? 120 : 65;   // above the CLI's own limits
+    }
     if (args.value(0) != "companion") return 0;
     const auto a = args.value(1);
     if (a == "map-record-status") return 25;
@@ -102,6 +106,8 @@ Permission permission(const QStringList& args)
     const auto action = args.value(1);
     if (((group == "relay" || group == "companion") && action == "ssh-terminal") ||
         group == "status" || group == "config" ||
+        // Station: reads, and the repair, which only starts what is stopped (it cannot break a working link).
+        (group == "station" && QStringList{"get", "wsl-status", "wsl-logs", "wsl-repair"}.contains(action)) ||
         (group == "services" && action == "refresh") ||
         (group == "wfb-config" && QStringList{"get", "params", "mode-profiles", "radio-get", "nic-info", "check-secondary"}.contains(action)) ||
         (group == "companion" && QStringList{"camera-list", "wifi-temp", "camera-query",
@@ -147,7 +153,9 @@ Permission permission(const QStringList& args)
     // the per-request operator confirmation; a reported armed vehicle still denies it.
     const bool recovery = (group == "services" && (action == "start" || action == "restart")) ||
                           ((group == "companion" || group == "relay") && action == "reboot") ||
-                          (group == "wfb-config" && action == "restore-default");
+                          (group == "wfb-config" && action == "restore-default") ||
+                          // Changing the station is how a lost link is brought back; never with an armed vehicle.
+                          (group == "station" && (action == "use" || action == "wsl-service"));
     return recovery ? Permission::ConfirmRecovery : Permission::Deny;
 }
 } // namespace
@@ -441,7 +449,8 @@ void PXLABSCommandBus::_launch(PXLABSRequest* req, bool recoveryConfirmed)
                 return; // Keep ownership of the queue until the CLI exits.
             }
             if (req->args().value(1) == "reboot" || req->args().value(1) == "shutdown" ||
-                req->args().value(0) == "services" || navWrite(req->args())) {
+                req->args().value(0) == "services" || navWrite(req->args()) ||
+                (req->args().value(0) == "station" && (req->args().value(1) == "use" || req->args().value(1) == "wsl-service"))) {
                 _markUnknown(req, QStringLiteral("Command timed out. Verify remote state before retrying."));
             } else {
                 req->_appendOutput(QStringLiteral("Command timed out."));

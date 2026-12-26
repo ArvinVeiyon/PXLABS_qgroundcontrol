@@ -73,6 +73,8 @@ public:
     QString      endpoint()       const { return _host + ":" + QString::number(_port); }
 
     Q_INVOKABLE void setEndpoint(const QString& host, int port);
+    // The active ground station changed: leave the old one now instead of when its feed ends.
+    Q_INVOKABLE void reconnect() { _resetStats(); _connectNow(); }
 
     // Launch the standalone PyQt WFB Link Monitor (deep-dive window; future
     // antenna-tracker control). Location overridable via QSettings

@@ -95,5 +95,17 @@ Rectangle {
         anchors.top:          parent.top
         anchors.bottom:       parent.bottom
         anchors.margins:      _margin
+        onLoaded: if (item && item.canOpen !== undefined) item.canOpen = true     // About G-Control: can open the pages
+    }
+    Connections {
+        target: rightPanel.item
+        ignoreUnknownSignals: true
+        function onOpenPage(url) {
+            if (!mainWindow.allowViewSwitch()) return
+            for (let i = 0; i < pxlabsModel.count; ++i) {
+                if (pxlabsModel.get(i).url === url) sysButtonRepeater.itemAt(i).checked = true
+            }
+            rightPanel.source = url
+        }
     }
 }

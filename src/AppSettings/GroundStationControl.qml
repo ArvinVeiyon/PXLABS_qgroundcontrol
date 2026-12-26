@@ -1,5 +1,6 @@
 // PXLABS integration — additive file, do not modify existing QGC code
-// RelayControl.qml: WFB mode, NICs, system, services for Vind-Rly relay station.
+// GroundStationControl.qml: which ground station is active (Relay Station or WSL Station on this PC),
+// and the controls of the active one. Logic of the stations: PXLABSStation.qml.
 
 import QtQuick
 import QtQuick.Controls
@@ -12,7 +13,18 @@ import QGroundControl.PXLABS
 SettingsPage {
     id: root
 
-    property bool   _busy:      false   // own commands only — bus state is global
+    property bool   _own:       false   // own commands only — bus state is global
+    readonly property bool _busy: _own || station.busy
+    readonly property bool _relay: station.active === "relay"
+    readonly property bool _wsl:   station.active === "wsl"
+    property string _askUse:    ""      // station waiting for the operator's yes
+
+    Component.onCompleted: station.load()
+
+    PXLABSStation { id: station }
+    // The radio needs a moment after a switch / start: look again by itself.
+    Timer { id: again; interval: 15000; onTriggered: station.refresh() }
+    Connections { target: station; function onSwitched() { again.restart() } }
 
     // Services — dynamic list populated by refresh
     property var    _svcNames: [
@@ -40,12 +52,12 @@ SettingsPage {
 
     // Dispatch a facade request; route its correlated output back to this panel.
     function _dispatch(req) {
-        _busy = true
+        _own = true
         outputArea.text = ""
         req.outputChanged.connect(function() { outputArea.text = req.output; _parseSaCa(req.output) })
-        req.succeeded.connect(function(exitCode) { _busy = false })
+        req.succeeded.connect(function(exitCode) { _own = false })
         req.failed.connect(function(errorText) {
-            _busy = false
+            _own = false
             // req.output already carries the real captured stdout/stderr — don't
             // let the generic "exit 1" message stomp it (see camera-outage postmortem).
             var body = req.output ? req.output.trim() : ""
@@ -77,6 +89,124 @@ SettingsPage {
         req.completeChanged.connect(function() {
             if (req.complete) Qt.callLater(function() { _dispatch(Pxlabs.relay.wfbRefresh()) })
         })
+    }
+
+    PXLABSAboutBox { sectionId: "station" }
+
+    // -----------------------------------------------------------------------
+    // Stations: exactly one is on
+    // -----------------------------------------------------------------------
+    SettingsGroupLayout {
+        Layout.fillWidth: true
+        heading: qsTr("Ground Station")
+
+        Repeater {
+            model: ["relay", "wsl"]
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: ScreenTools.defaultFontPixelWidth * 2
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+                    QGCLabel { text: station.title(modelData); font.bold: true }
+                    QGCLabel {
+                        Layout.fillWidth: true
+                        wrapMode:       Text.WordWrap
+                        font.pointSize: ScreenTools.smallFontPointSize
+                        color: modelData === "wsl" && station.wslFault ? QGroundControl.globalPalette.colorOrange
+                             : modelData === "wsl" && station.wslOk    ? QGroundControl.globalPalette.colorGreen
+                             : QGroundControl.globalPalette.colorGrey
+                        text: modelData === "relay" ? qsTr("Separate computer with the radio, reached over its network")
+                                                    : qsTr("Radio card on this PC: ") + station.wslSummary
+                    }
+                }
+                Switch {
+                    enabled: station.loaded && !root._busy && !checked
+                    // Shows only what is really active; a press asks first.
+                    checked: station.active === modelData
+                    onClicked: {
+                        root._askUse = modelData
+                        checked = Qt.binding(function() { return station.active === modelData })
+                    }
+                }
+            }
+        }
+        ColumnLayout {
+            visible: root._askUse !== ""
+            Layout.fillWidth: true
+            QGCLabel {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: QGroundControl.globalPalette.colorOrange
+                text: root._askUse === "relay"
+                    ? qsTr("Switch to the Relay Station? The radio of the WSL Station is turned off: a vehicle connected through it loses telemetry, video and commands.")
+                    : qsTr("Switch to the WSL Station? Commands then go through the radio card on this PC. Switch off the power of the Relay Station, or both send at the same time.")
+            }
+            RowLayout {
+                spacing: ScreenTools.defaultFontPixelWidth
+                QGCButton { text: qsTr("Yes — Switch"); enabled: !root._busy; onClicked: { const n = root._askUse; root._askUse = ""; station.use(n) } }
+                QGCButton { text: qsTr("Cancel"); onClicked: root._askUse = "" }
+            }
+        }
+        QGCLabel {
+            Layout.fillWidth: true
+            visible:  station.message !== ""
+            wrapMode: Text.WordWrap
+            color:    station.problem ? QGroundControl.globalPalette.colorOrange : QGroundControl.globalPalette.text
+            text:     station.message
+        }
+        QGCButton {
+            visible:   !station.loaded
+            enabled:   !root._busy
+            text:      qsTr("Read again")
+            onClicked: station.load()
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // WSL Station: services on this PC
+    // -----------------------------------------------------------------------
+    SettingsGroupLayout {
+        Layout.fillWidth: true
+        visible: root._wsl || (station.wslKnown && station.wslRunning && station.linkUp)
+        heading: qsTr("WSL Station")
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: ScreenTools.defaultFontPixelWidth
+            QGCButton { text: qsTr("Repair link"); visible: root._wsl; enabled: !root._busy; onClicked: { station.repair(); again.restart() } }
+            QGCButton { text: qsTr("Refresh");     enabled: !root._busy; onClicked: station.refresh() }
+            QGCLabel  { text: station.busy ? qsTr("Working…") : ""; color: QGroundControl.globalPalette.colorOrange }
+        }
+        Repeater {
+            model: station.services
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: ScreenTools.defaultFontPixelWidth
+                readonly property bool up: modelData.active === "active"
+                QGCLabel { text: "●"; color: up ? QGroundControl.globalPalette.colorGreen : modelData.active === "failed" ? QGroundControl.globalPalette.colorRed : QGroundControl.globalPalette.colorGrey }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+                    QGCLabel { text: station.jobs[modelData.name] || modelData.name }
+                    QGCLabel { text: modelData.name + " · " + modelData.active; font.pointSize: ScreenTools.smallFontPointSize; color: QGroundControl.globalPalette.colorGrey }
+                }
+                QGCButton { text: up ? qsTr("Stop") : qsTr("Start"); enabled: !root._busy; onClicked: { station.service(modelData.name, up ? "stop" : "start"); again.restart() } }
+                QGCButton { text: qsTr("Restart"); enabled: !root._busy && up; onClicked: { station.service(modelData.name, "restart"); again.restart() } }
+                QGCButton { text: qsTr("Logs"); enabled: !root._busy; onClicked: station.logs(modelData.name) }
+            }
+        }
+        TextArea {
+            Layout.fillWidth: true
+            visible:          station.log !== ""
+            readOnly:         true
+            font.family:      "Courier New"
+            font.pointSize:   ScreenTools.smallFontPointSize
+            wrapMode:         TextArea.Wrap
+            color:            "#D8D8D8"
+            text:             station.log
+            background: Rectangle { color: QGroundControl.globalPalette.windowShade; radius: 3 }
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -171,6 +301,7 @@ SettingsPage {
     // -----------------------------------------------------------------------
     SettingsGroupLayout {
         Layout.fillWidth: true
+        visible: root._relay
         heading: qsTr("Relay System")
 
         RowLayout {
@@ -244,6 +375,7 @@ SettingsPage {
     // -----------------------------------------------------------------------
     SettingsGroupLayout {
         Layout.fillWidth: true
+        visible: root._relay
         heading: qsTr("Relay Services")
 
         RowLayout {

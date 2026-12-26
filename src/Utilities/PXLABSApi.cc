@@ -2,6 +2,7 @@
 
 #include "PXLABSApi.h"
 
+#include <QCoreApplication>
 #include <QSet>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -35,6 +36,7 @@ PXLABSRequest* PXLABSApi::configSet(const QVariantMap& opts)
         QStringLiteral("username"),          QStringLiteral("companion-password"),
         QStringLiteral("relay-ip"),          QStringLiteral("relay-ssh-port"),
         QStringLiteral("relay-username"),    QStringLiteral("relay-password"),
+        QStringLiteral("station"),
     };
 
     QStringList args { QStringLiteral("config"), QStringLiteral("set") };
@@ -58,6 +60,54 @@ PXLABSRequest* PXLABSApi::configSet(const QVariantMap& opts)
     }
     args << QStringLiteral("--credentials-stdin");
     return _bus->enqueue(args, PXLABSRequest::Interactive, QJsonDocument(secrets).toJson(QJsonDocument::Compact));
+}
+
+// ---------------------------------------------------------------------------
+// Ground station. The CLI owns the file; here it is only read (same rule as the CLI's station_state).
+
+QString PXLABSApi::_readStation()
+{
+    QString path = QCoreApplication::applicationDirPath() + QStringLiteral("/config/ssh_config.json");
+#ifdef Q_OS_WIN
+    path = qEnvironmentVariable("APPDATA") + QStringLiteral("/PXLABS/G-Control4/ssh_config.json");
+#endif
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return QStringLiteral("relay");
+    }
+    const QJsonObject cfg = QJsonDocument::fromJson(file.readAll()).object();
+    const QString name = cfg.value(QLatin1String("station")).toString();
+    if (name == QLatin1String("relay") || name == QLatin1String("wsl")) {
+        return name;
+    }
+    const QString host = cfg.value(QLatin1String("relay_ip")).toString().trimmed().toLower();
+    return host == QLatin1String("127.0.0.1") || host == QLatin1String("localhost") || host == QLatin1String("::1")
+        ? QStringLiteral("wsl") : QStringLiteral("relay");
+}
+
+PXLABSRequest* PXLABSApi::stationUse(const QString& name)
+{
+    PXLABSRequest* req = _bus->enqueue({QStringLiteral("station"), QStringLiteral("use"), QStringLiteral("--name"), name});
+    // Read the file after every outcome: a timeout can come after the change was written.
+    connect(req, &PXLABSRequest::completeChanged, this, [this]() { _stationMayHaveChanged(true); });
+    return req;
+}
+
+void PXLABSApi::_stationMayHaveChanged(bool reconnect)
+{
+    const QString now = _readStation();
+    if (now == _station) {
+        return;
+    }
+    _station = now;
+    if (reconnect) {
+        // Live position and AutoNav status still talk to the vehicle over the old station.
+        const auto streams = _companion->findChildren<PXLABSStream*>(Qt::FindDirectChildrenOnly);
+        for (PXLABSStream* stream : streams) {
+            stream->drop();
+        }
+    }
+    emit stationChanged();
 }
 
 // ---------------------------------------------------------------------------

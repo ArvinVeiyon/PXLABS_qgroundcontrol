@@ -67,7 +67,12 @@ qt_add_qml_module(AppSettingsModule
         ConnectionControl.qml
         PXLABSPagesModel.qml
         PXLABSSettings.qml
-        RelayControl.qml
+        GroundStationControl.qml
+        PXLABSAbout.qml
+        PXLABSAboutBox.qml
+        PXLABSAboutSection.qml
+        PXLABSAboutTexts.qml
+        PXLABSStation.qml
         WFBConfig.qml
         # Generated from SettingsUI.json definitions (output in build tree)
         ${_generated_qml}

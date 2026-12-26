@@ -26,8 +26,8 @@ ListModel {
     }
 
     ListElement {
-        name: qsTr("Relay Control")
-        url: "qrc:/qml/QGroundControl/AppSettings/RelayControl.qml"
+        name: qsTr("Ground Station")
+        url: "qrc:/qml/QGroundControl/AppSettings/GroundStationControl.qml"
         iconUrl: "qrc:/InstrumentValueIcons/station.svg"
         pageVisible: function() { return true }
     }
@@ -36,6 +36,13 @@ ListModel {
         name: qsTr("WFB Config")
         url: "qrc:/qml/QGroundControl/AppSettings/WFBConfig.qml"
         iconUrl: "qrc:/InstrumentValueIcons/cog.svg"
+        pageVisible: function() { return true }
+    }
+
+    ListElement {
+        name: qsTr("About G-Control")
+        url: "qrc:/qml/QGroundControl/AppSettings/PXLABSAbout.qml"
+        iconUrl: "qrc:/InstrumentValueIcons/information-outline.svg"
         pageVisible: function() { return true }
     }
 }

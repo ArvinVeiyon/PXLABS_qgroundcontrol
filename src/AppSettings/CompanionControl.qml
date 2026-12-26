@@ -89,6 +89,8 @@ SettingsPage {
         req.succeeded.connect(function() { _applyCameraQuery(req.output) })
     }
 
+    PXLABSAboutBox { sectionId: "companion" }
+
     // -----------------------------------------------------------------------
     // Multi-camera helpers (camera-list / camera-apply / camera-set-alias)
     // -----------------------------------------------------------------------

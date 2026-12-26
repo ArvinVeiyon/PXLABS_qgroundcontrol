@@ -511,13 +511,23 @@ Item {
 
                     // ── Relay Station ───────────────────────────────────
                     QGCLabel {
-                        text: "Relay Station"
+                        text: Pxlabs.station === "wsl" ? "WSL Station" : "Relay Station"
                         font.pointSize: ScreenTools.smallFontPointSize; font.bold: true
                         color: Qt.rgba(1,1,1,0.55); Layout.fillWidth: true; leftPadding: _pad * 0.3
                     }
 
+                    // WSL Station: no reboot / shutdown (it is this PC's own Linux), a repair instead
+                    QGCButton {
+                        Layout.fillWidth: true
+                        visible: Pxlabs.station === "wsl"
+                        enabled: !_root._panelBusy
+                        text: qsTr("Repair link")
+                        onClicked: _runPanelCmd(Pxlabs.wslRepair(), qsTr("Repairing: up to two minutes…"), qsTr("✓ All parts run"))
+                    }
+
                     // Restart Relay
                     Rectangle {
+                        visible: Pxlabs.station !== "wsl"
                         Layout.fillWidth: true; height: _btnH; radius: 5
                         gradient: Gradient { orientation: Gradient.Horizontal
                             GradientStop { position: 0.0; color: relRstMa.pressed?"#C88000":relRstMa.containsMouse?"#B07000":"#7A4E00" }
@@ -532,6 +542,7 @@ Item {
 
                     // Shutdown Relay
                     Rectangle {
+                        visible: Pxlabs.station !== "wsl"
                         Layout.fillWidth: true; height: _btnH; radius: 5
                         gradient: Gradient { orientation: Gradient.Horizontal
                             GradientStop { position: 0.0; color: relShtMa.pressed?"#CC2222":relShtMa.containsMouse?"#B52020":"#7A1515" }
@@ -553,7 +564,7 @@ Item {
                         border.color: Qt.rgba(0.1,0.8,1.0,0.5); border.width: 1
                         RowLayout { anchors.centerIn: parent; spacing: _pad * 0.5
                             QGCLabel { text: ">_"; color: "#7EEEFF"; font.pointSize: ScreenTools.smallFontPointSize; font.bold: true; font.family: "Courier New" }
-                            QGCLabel { text: "SSH Relay"; color: "white"; font.pointSize: ScreenTools.smallFontPointSize; font.bold: true } }
+                            QGCLabel { text: Pxlabs.station === "wsl" ? "SSH WSL Station" : "SSH Relay"; color: "white"; font.pointSize: ScreenTools.smallFontPointSize; font.bold: true } }
                         MouseArea { id: relSshMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onClicked: _runPanelCmd(Pxlabs.relay.sshTerminal(), "Opening SSH terminal…", "✓ Terminal opened") }
                     }

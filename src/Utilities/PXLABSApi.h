@@ -466,6 +466,7 @@ class PXLABSApi : public QObject
     Q_PROPERTY(PXLABSCompanionNode* companion  READ companion  CONSTANT)
     Q_PROPERTY(PXLABSRelayNode*     relay       READ relay      CONSTANT)
     Q_PROPERTY(bool radioActive READ radioActive NOTIFY busyChanged)
+    Q_PROPERTY(QString station READ station NOTIFY stationChanged)   // active ground station: "relay" | "wsl"
     Q_PROPERTY(bool                 busy        READ busy       NOTIFY busyChanged)
     Q_PROPERTY(QString              cliPath     READ cliPath    NOTIFY cliPathChanged)
     Q_PROPERTY(QString              pythonPath  READ pythonPath NOTIFY pythonPathChanged)
@@ -521,6 +522,22 @@ public:
     // Unknown keys are ignored; values are passed verbatim as QProcess args.
     Q_INVOKABLE PXLABSRequest* configSet(const QVariantMap& opts);
 
+    // Ground stations. Exactly one is active; its addresses are the ones every command uses.
+    QString station() const { return _station; }
+    Q_INVOKABLE PXLABSRequest* stationGet() { return _bus->enqueue({QStringLiteral("station"), QStringLiteral("get")}); }
+    Q_INVOKABLE PXLABSRequest* stationUse(const QString& name);
+    Q_INVOKABLE PXLABSRequest* wslStatus() { return _bus->enqueue({QStringLiteral("station"), QStringLiteral("wsl-status")}); }
+    Q_INVOKABLE PXLABSRequest* wslRepair() { return _bus->enqueue({QStringLiteral("station"), QStringLiteral("wsl-repair")}); }
+    Q_INVOKABLE PXLABSRequest* wslLogs(const QString& service)
+    {
+        return _bus->enqueue({QStringLiteral("station"), QStringLiteral("wsl-logs"), QStringLiteral("--service"), service});
+    }
+    Q_INVOKABLE PXLABSRequest* wslService(const QString& service, const QString& what)   // start | stop | restart
+    {
+        return _bus->enqueue({QStringLiteral("station"), QStringLiteral("wsl-service"),
+                              QStringLiteral("--service"), service, QStringLiteral("--do"), what});
+    }
+
     // Settings passthrough (shares storage with the legacy PXLABSRunner).
     Q_INVOKABLE void setCliPath(const QString& path)    { _bus->setCliPath(path); }
     Q_INVOKABLE void setPythonPath(const QString& path) { _bus->setPythonPath(path); }
@@ -539,8 +556,13 @@ signals:
     void busyChanged();
     void cliPathChanged();
     void pythonPathChanged();
+    void stationChanged();
 
 private:
+    static QString _readStation();
+    void _stationMayHaveChanged(bool reconnect);
+
+    QString              _station   = _readStation();
     PXLABSCommandBus*    _bus       = nullptr;
     PXLABSCompanionNode* _companion = nullptr;
     PXLABSRelayNode*     _relay     = nullptr;

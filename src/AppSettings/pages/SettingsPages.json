@@ -140,14 +140,19 @@
             "icon": "qrc:/InstrumentValueIcons/servers.svg"
         },
         {
-            "name": "Relay Control",
-            "qml": "RelayControl.qml",
+            "name": "Ground Station",
+            "qml": "GroundStationControl.qml",
             "icon": "qrc:/InstrumentValueIcons/station.svg"
         },
         {
             "name": "WFB Config",
             "qml": "WFBConfig.qml",
             "icon": "qrc:/InstrumentValueIcons/cog.svg"
+        },
+        {
+            "name": "About G-Control",
+            "qml": "PXLABSAbout.qml",
+            "icon": "qrc:/InstrumentValueIcons/information-outline.svg"
         }
     ]
 }
