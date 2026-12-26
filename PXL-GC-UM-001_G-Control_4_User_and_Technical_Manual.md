@@ -26,7 +26,7 @@
 | I | 2026-12-25 | A new map is made step by step from G-Control: record, build, blocked areas, accept (§6.3–6.4). One mapping drive is enough; test drives are optional and only warn (operator decision, §6.4a). Blocked areas stored on the rover (§6.7a). Status stream with acknowledged heartbeat, more Start checks (§6.9, §10.2). Comparison with the original QGroundControl (§10.8). Obstacle ring listed as future work (§13.30). Statuses, troubleshooting, acceptance and open items updated. |
 | J | 2026-12-25 | Safety line round the rover and `too narrow here` at places (§6.4). **Obstacle removed** (§6.7a.7), shown only when the rover software supports it. Button to switch the rover to the map shown, also while it searches. Unsaved areas and places survive a crash. AutoNav window movable, never under Camera View |
 | K | 2026-12-26 | **Terra is on the floor** before arming (§6.10.1a). Tested on the rover 2026-12-26: disarmed on the floor, and 25 s armed in AutoNav without Start. No self-driven run yet: the stop trials come first |
-| L | 2026-12-26 | Build date, time and commit in the title bar and the menu (§5.0). System Control panel stays below the Video / Photo buttons (§5.0a) |
+| L | 2026-12-26 | Build date, time and commit in the title bar and the menu (§5.0). System Control panel stays below the Video / Photo buttons (§5.0a). Ground Station page listed as future work (§13.45) |
 
 ---
 
@@ -851,3 +851,4 @@ Checked 2026-12-25 against tag `qgc-v5.1.5-base` by reading every changed line. 
 | 13.42 | The planning distance (0.10 m) will become adjustable from 0.10 to 0.30 m; G-Control already reads `safety_m` | companion |
 | 13.43 | `px4_unknown` when the live position is started is shown as the bare word: text comes with the next build (= the flight controller does not answer) | G-Control |
 | 13.44 | PX4 1.18 (`v1.18.0-3.0.0-beta1`) is built and published, not flashed. Needs companion software for 1.18; after the first mission | operator + companion |
+| 13.45 | **Future work (operator 2026-12-26), parked until the indoor work is finished: Ground Station page** for the Relay Station and the WSL Station (one active at a time), own addresses for each, About pages, later the setup of a new PC. Full description: `PXL-GC-FW-001_Ground_Station_Future_Work.md`. Draft on the branch `future/ground-station`; not in the application | later |
