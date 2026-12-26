@@ -21,6 +21,8 @@ Item {
     property var    parentToolInsets
     property var    totalToolInsets:        _totalToolInsets
     property var    mapControl
+    // PXLABS: lower edge of the camera buttons (video, photo); the System Control panel stays below it
+    readonly property real cameraButtonsBottom: topRightColumnLayout.visible ? topRightColumnLayout.y + topRightColumnLayout.height : 0
     property var    viewer3DCameraController
 
     property var    _activeVehicle:         QGroundControl.multiVehicleManager.activeVehicle

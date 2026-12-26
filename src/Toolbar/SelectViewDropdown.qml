@@ -162,6 +162,14 @@ ToolIndicatorPage {
                 QGCLabel {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
+                    text: qsTr("Build %1").arg(QGroundControl.pxlabsBuild)
+                    font.pointSize: ScreenTools.smallFontPointSize
+                    wrapMode: QGCLabel.WordWrap
+                }
+
+                QGCLabel {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
                     text: QGroundControl.qgcAppDate
                     font.pointSize: ScreenTools.smallFontPointSize
                     wrapMode: QGCLabel.WrapAnywhere

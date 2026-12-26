@@ -25,6 +25,7 @@ Item {
     property var parentToolInsets
     property var totalToolInsets:   _toolInsets
     property var mapControl
+    property real topReserved: 0            // the camera buttons at the right edge end here: never cover them
 
     // -----------------------------------------------------------------------
     // State
@@ -150,13 +151,24 @@ Item {
                                      - ScreenTools.defaultFontPixelHeight * 7)
         rightPanel.height = (sh >= _rpMinH) ? sh : defH
         rightPanel.y      = (sy >= 0) ? sy : (_toolInsets.topEdgeRightInset + ScreenTools.defaultFontPixelHeight * 7)
-        _clampRpY()
+        _fitRp()
         _updateRpX()
+    }
+
+    // Highest allowed top edge: below the camera buttons, unless the window is too low for that
+    readonly property real _rpTop: topReserved > 0 ? Math.max(0, Math.min(topReserved + _pad, height - _rpMinH)) : 0
+    on_RpTopChanged: if (_panelInitDone) _fitRp()      // the buttons appear when a vehicle connects
+
+    // Below the camera buttons and, if there is room, above the instruments
+    function _fitRp() {
+        const room = _root.height - Math.max(rightPanel.y, _rpTop) - _toolInsets.bottomEdgeRightInset
+        rightPanel.height = Math.max(_rpMinH, Math.min(rightPanel.height, room))
+        _clampRpY()
     }
 
     // Clamp Y only — X is always determined by side
     function _clampRpY() {
-        rightPanel.y = Math.max(0, Math.min(rightPanel.y, _root.height - rightPanel.height))
+        rightPanel.y = Math.max(_rpTop, Math.min(rightPanel.y, _root.height - rightPanel.height))
     }
 
     // -----------------------------------------------------------------------
@@ -332,9 +344,10 @@ Item {
         width:  _rightPanelOpen ? _rpContentW + _tabW : _tabW
         height: 300        // managed by _restoreRpLayout
 
-        color:        Qt.rgba(0.04, 0.06, 0.10, 0.93)
+        // Closed: only the pull tab is seen, no strip down the edge
+        color:        _rightPanelOpen ? Qt.rgba(0.04, 0.06, 0.10, 0.93) : "transparent"
         border.color: Qt.rgba(0.3, 0.6, 1.0, 0.18)
-        border.width: 1
+        border.width: _rightPanelOpen ? 1 : 0
         clip:         true
         onWidthChanged: _root._updateRpX()   // re-pin to edge when panel opens/closes
 
@@ -730,10 +743,10 @@ Item {
                     newH = _root._rpMinH
                     newY = _pressY + _pressH - newH
                 }
-                // clamp: top edge >= screen top
-                if (newY < 0) {
-                    newY = 0
-                    newH = _pressY + _pressH
+                // clamp: top edge stays below the camera buttons
+                if (newY < _root._rpTop) {
+                    newY = _root._rpTop
+                    newH = _pressY + _pressH - newY
                 }
                 rightPanel.y      = newY
                 rightPanel.height = newH

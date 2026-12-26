@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | PXL-GC-UM-001 |
-| Revision | K (draft for operator review) |
+| Revision | L (draft for operator review) |
 | Date | 2026-12-26 |
 | Applies to | G-Control 4.0.0, tag `PXLABS-v4.0.0-rc8` (commit `9c29d0587`) and later local builds |
 | Base | QGroundControl 5.1.5 (tag `qgc-v5.1.5-base`) |
@@ -26,6 +26,7 @@
 | I | 2026-12-25 | A new map is made step by step from G-Control: record, build, blocked areas, accept (§6.3–6.4). One mapping drive is enough; test drives are optional and only warn (operator decision, §6.4a). Blocked areas stored on the rover (§6.7a). Status stream with acknowledged heartbeat, more Start checks (§6.9, §10.2). Comparison with the original QGroundControl (§10.8). Obstacle ring listed as future work (§13.30). Statuses, troubleshooting, acceptance and open items updated. |
 | J | 2026-12-25 | Safety line round the rover and `too narrow here` at places (§6.4). **Obstacle removed** (§6.7a.7), shown only when the rover software supports it. Button to switch the rover to the map shown, also while it searches. Unsaved areas and places survive a crash. AutoNav window movable, never under Camera View |
 | K | 2026-12-26 | **Terra is on the floor** before arming (§6.10.1a). Tested on the rover 2026-12-26: disarmed on the floor, and 25 s armed in AutoNav without Start. No self-driven run yet: the stop trials come first |
+| L | 2026-12-26 | Build date, time and commit in the title bar and the menu (§5.0). System Control panel stays below the Video / Photo buttons (§5.0a) |
 
 ---
 
@@ -149,6 +150,10 @@ Standing tests passed on 2026-12-26: disarmed on the floor (plan sent, floor con
 ---
 
 ## 5. Fly View — PXLABS additions
+
+5.0 **Which build is running.** The title bar and the menu (G-Control icon, top left) show the build, for example `build 2026-12-26 11:10 (18bd12de6)`: date and time of the build on the build PC, and the source commit. A `+` after the commit = built with changes that were not committed. Give this line with every fault report.
+
+5.0a **System Control panel** (tab `‹` at the right edge): stays below the Video and Photo buttons. Closed, only the tab is shown.
 
 5.1 **Toolbar chips** (top right): `AIR` (air-unit link quality), `WFB` (ground link), `Comp` / `Relay` (SSH reachability), `Air-TX` (air radio temperature). A grey `––` means no data yet.
 

@@ -17,7 +17,7 @@ import QGroundControl.PXLABS
 /// All properties defined here are visible to all QML pages.
 ApplicationWindow {
     id:         mainWindow
-    title:      Qt.application.name + " " + Qt.application.version
+    title:      Qt.application.name + " " + Qt.application.version + "  ·  " + qsTr("build %1").arg(QGroundControl.pxlabsBuild)
 
     function showSystemSettings() {
         showTool(qsTr("System Settings"), "qrc:/qml/QGroundControl/Controls/SystemSettings.qml", "qrc:/InstrumentValueIcons/drone.svg")

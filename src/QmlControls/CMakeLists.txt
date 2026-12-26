@@ -74,6 +74,15 @@ target_sources(${CMAKE_PROJECT_NAME}
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
+# PXLABS: build identity (date, time, commit), renewed at every build
+add_custom_target(PXLABSBuildId
+    COMMAND ${CMAKE_COMMAND} -DGIT=${GIT_EXECUTABLE} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${CMAKE_BINARY_DIR}/pxlabs_build_id.h
+            -P ${CMAKE_SOURCE_DIR}/cmake/modules/PXLABSBuildId.cmake
+    BYPRODUCTS ${CMAKE_BINARY_DIR}/pxlabs_build_id.h
+    VERBATIM
+)
+add_dependencies(${CMAKE_PROJECT_NAME} PXLABSBuildId)
+
 # ----------------------------------------------------------------------------
 # QML Controls Module
 # ----------------------------------------------------------------------------

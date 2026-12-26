@@ -143,6 +143,7 @@ Item {
             anchors.fill:       widgetLayer
             z:                  _fullItemZorder + 2
             parentToolInsets:   widgetLayer.totalToolInsets
+            topReserved:        widgetLayer.cameraButtonsBottom
             mapControl:         _mapControl
             visible:            !QGroundControl.videoManager.fullScreen
         }

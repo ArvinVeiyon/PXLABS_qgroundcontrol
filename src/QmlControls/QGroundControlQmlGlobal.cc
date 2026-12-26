@@ -1,4 +1,5 @@
 #include "QGroundControlQmlGlobal.h"
+#include "pxlabs_build_id.h"
 
 #include "QGCCorePlugin.h"
 #include "LinkManager.h"
@@ -274,6 +275,11 @@ void QGroundControlQmlGlobal::setFlightMapZoom(double zoom)
         _zoom = zoom;
         emit flightMapZoomChanged(zoom);
     }
+}
+
+QString QGroundControlQmlGlobal::pxlabsBuild()
+{
+    return QStringLiteral(PXLABS_BUILD_ID);
 }
 
 QString QGroundControlQmlGlobal::qgcVersion(void)
